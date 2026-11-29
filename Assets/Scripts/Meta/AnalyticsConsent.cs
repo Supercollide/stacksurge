@@ -47,6 +47,9 @@ namespace StackSurge.Meta
         private static bool _collecting;
         private static bool? _consentRequiredHere;
 
+        /// <summary>True once collection has started this launch: the player allowed it and Unity Services is up. Never in the Editor.</summary>
+        public static bool IsCollecting => _collecting;
+
         /// <summary>
         /// True if the player appears to be in a country that requires consent. The device can't know its location
         /// without asking for permission, so this checks every signal it has (mobile network country, SIM country,

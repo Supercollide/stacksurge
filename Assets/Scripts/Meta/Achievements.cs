@@ -8,12 +8,21 @@ using UnityEngine;
 
 namespace StackSurge.Meta
 {
-    /// <summary>Highest tier earned for one achievement.</summary>
+    /// <summary>Highest tier earned for one achievement, as a tier of six: what app versions before ten tiers read.</summary>
     [Serializable]
     public struct EarnedTier
     {
         public string Key;
         public int Tier;
+    }
+
+    /// <summary>Highest badge earned for one achievement, by its picture (the art pack's step, 1-12), so a later change
+    /// to the goals or the number of tiers never shows a smaller badge.</summary>
+    [Serializable]
+    public struct EarnedStep
+    {
+        public string Key;
+        public int Step;
     }
 
     /// <summary>
@@ -26,19 +35,31 @@ namespace StackSurge.Meta
         public int Runs;
         public int RowClears;
         public int PerfectClears;
-        public int Bombs;
+        public int Bombs;  // still counted with no achievement listed, so one can come back with everyone's totals
+        public int Combos; // clears made within 3 seconds of the one before
         public int DailyAllDoneDays;  // days on which all of that day's challenges were completed
         public string LastAllDoneDay = ""; // the latest of those days (UTC, yyyy-MM-dd), so a day counts once
         public int BestChain;
         public int BestStreak;
         public int BestScore;
+        public int BestRunSeconds; // the longest run, in whole seconds
+        // Counted for achievements Remote Config may add later.
+        public int ChainsMade;     // chains of 2 or more clears
+        public int SecondsPlayed;  // every run's length added up
+        public long TotalPoints;   // every run's score added up
+        public int DaysPlayed;     // days with at least one finished run
+        public string LastPlayedDay = ""; // the latest of those days (the save's local yyyy-MM-dd), so a day counts once
 
         /// <summary>When each record was set (UTC ticks). 0 when unknown: a record carried over from before achievements.</summary>
         public long BestChainTicks;
         public long BestStreakTicks;
         public long BestScoreTicks;
+        public long BestRunTicks;
 
-        /// <summary>Highest tier earned per achievement. Kept so that raising a goal later never takes a badge away.</summary>
+        /// <summary>Each achievement's tier as last recorded, by picture. The tier shown always comes from the numbers;
+        /// this only tells which tiers are new, so they get the "New badge" toast.</summary>
+        public List<EarnedStep> EarnedSteps = new List<EarnedStep>();
+        /// <summary>The same as tiers of six, kept up to date for older app versions signed in to the same account.</summary>
         public List<EarnedTier> Earned = new List<EarnedTier>();
 
         /// <summary>Key of the achievement whose badge is on the profile. "" before any badge, <see cref="AchievementCatalog.HiddenBadge"/> when the player hid it.</summary>
@@ -48,147 +69,6 @@ namespace StackSurge.Meta
 
         /// <summary>1 once the records the game kept before achievements existed (best score, streak, runs) were counted.</summary>
         public int Seeded;
-    }
-
-    /// <summary>One achievement: what it counts and the six goals that earn its badge tiers.</summary>
-    public sealed class AchievementDef
-    {
-        public readonly string Key;
-        public readonly string Name;
-        /// <summary>True for a best-ever record (score, chain, streak); false for an all-time total.</summary>
-        public readonly bool IsRecord;
-        public readonly int[] Goals;
-        readonly Func<AchievementProgress, int> _value;
-        readonly Func<int, string> _goalText;
-        readonly Func<AchievementProgress, long> _setAt;
-
-        public AchievementDef(string key, string name, bool isRecord, int[] goals,
-            Func<AchievementProgress, int> value, Func<int, string> goalText, Func<AchievementProgress, long> setAt = null)
-        {
-            Key = key;
-            Name = name;
-            IsRecord = isRecord;
-            Goals = goals;
-            _value = value;
-            _goalText = goalText;
-            _setAt = setAt;
-        }
-
-        public int Value(AchievementProgress p) => p == null ? 0 : _value(p);
-
-        /// <summary>For a record: when it was set (UTC ticks), or 0 when unknown.</summary>
-        public long SetAtTicks(AchievementProgress p) => p == null || _setAt == null ? 0 : _setAt(p);
-
-        /// <summary>The goal for a tier (1-6) in words, e.g. "a chain of 28" or "600 bombs".</summary>
-        public string GoalText(int tier) => _goalText(Goals[Mathf.Clamp(tier, 1, Goals.Length) - 1]);
-
-        /// <summary>How many goals this value reaches (0-6).</summary>
-        public int TierForValue(int value)
-        {
-            int tier = 0;
-            while (tier < Goals.Length && value >= Goals[tier]) tier++;
-            return tier;
-        }
-    }
-
-    public static class AchievementCatalog
-    {
-        public const int Tiers = 6;
-        public const string HiddenBadge = "-";
-
-        static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
-
-        /// <summary>A number short enough to sit on a badge: "800", "2,500", "15K", "750K", "1.2M".</summary>
-        public static string Compact(int n)
-        {
-            if (n >= 1_000_000) return (n / 1_000_000f).ToString(n % 1_000_000 == 0 ? "0" : "0.#", CultureInfo.InvariantCulture) + "M";
-            if (n >= 10_000) return (n / 1_000).ToString(CultureInfo.InvariantCulture) + "K";
-            return N(n);
-        }
-
-        // Placeholder goals, to be retuned with the owner once everything is in. Tier 1 comes in the first days;
-        // tier 6 of the totals takes thousands of runs. Records use the simulator's runs (median "you" run: 137k,
-        // chain 17; top player: 242k, chain 24, 15% of runs reach chain 41).
-        public static readonly AchievementDef[] All =
-        {
-            new AchievementDef("score", "Best score", true,
-                new[] { 25_000, 60_000, 125_000, 250_000, 450_000, 750_000 },
-                p => p.BestScore, g => $"{N(g)} in one run", p => p.BestScoreTicks),
-            new AchievementDef("chain", "Longest chain", true,
-                new[] { 8, 14, 20, 28, 38, 50 },
-                p => p.BestChain, g => $"a chain of {g}", p => p.BestChainTicks),
-            new AchievementDef("perfect", "Perfect clears", false,
-                new[] { 1, 10, 40, 120, 300, 800 },
-                p => p.PerfectClears, g => g == 1 ? "1 perfect clear" : $"{N(g)} perfect clears"),
-            new AchievementDef("rows", "Row clears", false,
-                new[] { 1, 10, 40, 120, 350, 1_000 },
-                p => p.RowClears, g => g == 1 ? "1 row clear" : $"{N(g)} row clears"),
-            new AchievementDef("bombs", "Bombs", false,
-                new[] { 25, 150, 600, 2_000, 6_000, 15_000 },
-                p => p.Bombs, g => $"{N(g)} bombs"),
-            new AchievementDef("runs", "Runs played", false,
-                new[] { 10, 50, 150, 400, 1_000, 2_500 },
-                p => p.Runs, g => $"{N(g)} runs"),
-            new AchievementDef("streak", "Longest streak", true,
-                new[] { 3, 7, 14, 30, 100, 365 },
-                p => p.BestStreak, g => $"a {g}-day streak", p => p.BestStreakTicks),
-            new AchievementDef("daily", "Daily challenges", false,
-                new[] { 1, 7, 30, 90, 180, 365 },
-                p => p.DailyAllDoneDays, g => g == 1 ? "1 day with all 3 challenges done" : $"{N(g)} days with all 3 challenges done"),
-        };
-
-        public static int TotalBadges => All.Length * Tiers;
-
-        public static AchievementDef Find(string key)
-        {
-            if (string.IsNullOrEmpty(key)) return null;
-            foreach (var def in All)
-                if (def.Key == key) return def;
-            return null;
-        }
-
-        /// <summary>Tier earned for an achievement: the stored tier, or what the current numbers reach if higher.</summary>
-        public static int TierOf(AchievementProgress p, AchievementDef def)
-        {
-            if (p == null || def == null) return 0;
-            return Mathf.Max(StoredTier(p, def.Key), def.TierForValue(def.Value(p)));
-        }
-
-        public static int StoredTier(AchievementProgress p, string key)
-        {
-            if (p?.Earned == null) return 0;
-            foreach (var e in p.Earned)
-                if (e.Key == key) return e.Tier;
-            return 0;
-        }
-
-        public static int EarnedBadges(AchievementProgress p)
-        {
-            int sum = 0;
-            foreach (var def in All) sum += TierOf(p, def);
-            return sum;
-        }
-
-        /// <summary>The badge other players see ("chain:3"), or "" when none is chosen or it isn't earned.</summary>
-        public static string PublicBadge(AchievementProgress p)
-        {
-            var def = Find(p?.ShownBadge);
-            int tier = TierOf(p, def);
-            return tier > 0 ? $"{def.Key}:{tier}" : "";
-        }
-
-        /// <summary>Reads a published badge. False for "", an unknown achievement or a tier out of range.</summary>
-        public static bool TryParseBadge(string badge, out AchievementDef def, out int tier)
-        {
-            def = null;
-            tier = 0;
-            if (string.IsNullOrEmpty(badge)) return false;
-            int colon = badge.IndexOf(':');
-            if (colon <= 0) return false;
-            def = Find(badge.Substring(0, colon));
-            if (def == null || !int.TryParse(badge.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out tier)) return false;
-            return tier >= 1 && tier <= Tiers;
-        }
     }
 
     /// <summary>
@@ -228,6 +108,8 @@ namespace StackSurge.Meta
             if (save == null) return;
             if (save.Achievements == null) save.Achievements = new AchievementProgress();
             if (save.Achievements.Earned == null) save.Achievements.Earned = new List<EarnedTier>();
+            if (save.Achievements.EarnedSteps == null) save.Achievements.EarnedSteps = new List<EarnedStep>();
+            if (save.Achievements.LastPlayedDay == null) save.Achievements.LastPlayedDay = "";
             if (save.Achievements.ShownBadge == null) save.Achievements.ShownBadge = "";
             if (save.Achievements.LastAllDoneDay == null) save.Achievements.LastAllDoneDay = "";
         }
@@ -275,8 +157,20 @@ namespace StackSurge.Meta
             p.RowClears += Mathf.Max(0, run.RowsCleared);
             p.PerfectClears += Mathf.Max(0, run.PerfectClears);
             p.Bombs += Mathf.Max(0, run.Bombs);
+            p.Combos += Mathf.Max(0, run.Combos);
+            p.ChainsMade += Mathf.Max(0, run.ChainsMade);
+            p.SecondsPlayed += Mathf.Max(0, Mathf.FloorToInt(run.SecondsAlive));
+            p.TotalPoints += Math.Max(0, run.Score);
+            string day = _save.LastPlayDate ?? ""; // today, set by RegisterRunEnd
+            if (day.Length > 0 && string.CompareOrdinal(day, p.LastPlayedDay ?? "") > 0)
+            {
+                p.DaysPlayed++;
+                p.LastPlayedDay = day;
+            }
             long now = DateTime.UtcNow.Ticks;
             if (run.LongestChain > p.BestChain) { p.BestChain = run.LongestChain; p.BestChainTicks = now; }
+            int seconds = Mathf.FloorToInt(run.SecondsAlive);
+            if (seconds > p.BestRunSeconds) { p.BestRunSeconds = seconds; p.BestRunTicks = now; }
             int score = Mathf.Max(run.Score, _save.AllTimeHigh);
             if (score > p.BestScore) { p.BestScore = score; p.BestScoreTicks = now; }
             if (_save.Streak > p.BestStreak) { p.BestStreak = _save.Streak; p.BestStreakTicks = now; }
@@ -297,9 +191,11 @@ namespace StackSurge.Meta
             return Commit();
         }
 
-        /// <summary>Stores tiers the numbers reach but the save doesn't have yet (first launch, merged cloud data).</summary>
+        /// <summary>Brings the save in line with what the numbers reach (first launch, merged cloud data, a new list of goals).</summary>
         public List<(AchievementDef def, int tier)> CheckNewTiers() => Commit();
 
+        /// <summary>Records each achievement's tier as the numbers reach it now and returns the ones that went up.
+        /// A tier that went down (a goal was raised) is recorded too, so reaching it again counts as new.</summary>
         List<(AchievementDef def, int tier)> Commit()
         {
             var earned = new List<(AchievementDef, int)>();
@@ -308,13 +204,16 @@ namespace StackSurge.Meta
             {
                 int stored = AchievementCatalog.StoredTier(p, def.Key);
                 int reached = def.TierForValue(def.Value(p));
-                if (reached <= stored) continue;
-                SetStoredTier(p, def.Key, reached);
-                earned.Add((def, reached));
+                if (reached == stored) continue;
+                AchievementCatalog.SetStoredTier(p, def.Key, reached);
+                if (reached > stored) earned.Add((def, reached));
             }
 
-            // The first badge goes on the profile by itself; after that the player chooses.
-            if (earned.Count > 0 && string.IsNullOrEmpty(p.ShownBadge))
+            // The first badge goes on the profile by itself; after that the player chooses. A badge whose achievement
+            // was taken out of the list counts as none chosen, so the next one earned takes its place.
+            bool noneShown = string.IsNullOrEmpty(p.ShownBadge)
+                || (p.ShownBadge != AchievementCatalog.HiddenBadge && AchievementCatalog.Find(p.ShownBadge) == null);
+            if (earned.Count > 0 && noneShown)
             {
                 var best = earned[0];
                 foreach (var e in earned) if (e.Item2 > best.Item2) best = e;
@@ -327,17 +226,6 @@ namespace StackSurge.Meta
             RaiseChanged();
             AnnounceBadgeIfChanged();
             return earned;
-        }
-
-        static void SetStoredTier(AchievementProgress p, string key, int tier)
-        {
-            for (int i = 0; i < p.Earned.Count; i++)
-            {
-                if (p.Earned[i].Key != key) continue;
-                p.Earned[i] = new EarnedTier { Key = key, Tier = tier };
-                return;
-            }
-            p.Earned.Add(new EarnedTier { Key = key, Tier = tier });
         }
 
         // ── The badge on show ───────────────────────────────────────────
@@ -393,7 +281,7 @@ namespace StackSurge.Meta
         /// <see cref="CloudMergeEarned"/> afterwards.
         /// </summary>
         /// <summary>
-        /// The badge on the profile of whoever is signed in, from their Cloud Save copy ("chain:3", or "" for none or
+        /// The badge on the profile of whoever is signed in, from their Cloud Save copy ("chain@6", or "" for none or
         /// on failure). For the switch dialog's look at the other player; this phone's own progress isn't touched.
         /// </summary>
         public static async Task<string> LoadSignedInPublicBadgeAsync()
@@ -405,6 +293,7 @@ namespace StackSurge.Meta
                 var progress = JsonUtility.FromJson<AchievementProgress>(item.Value.GetAs<string>());
                 if (progress == null) return "";
                 if (progress.Earned == null) progress.Earned = new List<EarnedTier>();
+                if (progress.EarnedSteps == null) progress.EarnedSteps = new List<EarnedStep>();
                 return AchievementCatalog.PublicBadge(progress) ?? "";
             }
             catch (Exception e)
@@ -461,6 +350,15 @@ namespace StackSurge.Meta
             local.RowClears = Max(local.RowClears, cloud.RowClears);
             local.PerfectClears = Max(local.PerfectClears, cloud.PerfectClears);
             local.Bombs = Max(local.Bombs, cloud.Bombs);
+            local.Combos = Max(local.Combos, cloud.Combos);
+            local.ChainsMade = Max(local.ChainsMade, cloud.ChainsMade);
+            local.SecondsPlayed = Max(local.SecondsPlayed, cloud.SecondsPlayed);
+            if (local.TotalPoints > cloud.TotalPoints) localAhead = true;
+            local.TotalPoints = Math.Max(local.TotalPoints, cloud.TotalPoints);
+            local.DaysPlayed = Max(local.DaysPlayed, cloud.DaysPlayed);
+            int playedOrder = string.CompareOrdinal(local.LastPlayedDay ?? "", cloud.LastPlayedDay ?? "");
+            if (playedOrder < 0) local.LastPlayedDay = cloud.LastPlayedDay;
+            else if (playedOrder > 0) localAhead = true;
             local.DailyAllDoneDays = Max(local.DailyAllDoneDays, cloud.DailyAllDoneDays);
             int dayOrder = string.CompareOrdinal(local.LastAllDoneDay ?? "", cloud.LastAllDoneDay ?? "");
             if (dayOrder < 0) local.LastAllDoneDay = cloud.LastAllDoneDay;
@@ -477,18 +375,37 @@ namespace StackSurge.Meta
             Record(ref local.BestChain, ref local.BestChainTicks, cloud.BestChain, cloud.BestChainTicks);
             Record(ref local.BestStreak, ref local.BestStreakTicks, cloud.BestStreak, cloud.BestStreakTicks);
             Record(ref local.BestScore, ref local.BestScoreTicks, cloud.BestScore, cloud.BestScoreTicks);
+            Record(ref local.BestRunSeconds, ref local.BestRunTicks, cloud.BestRunSeconds, cloud.BestRunTicks);
             local.Seeded = Math.Max(local.Seeded, cloud.Seeded);
 
+            // Badges: the bigger picture wins. A copy from an older app version has tiers of six only.
             if (cloud.Earned != null)
             {
                 foreach (var e in cloud.Earned)
                 {
-                    int mine = AchievementCatalog.StoredTier(local, e.Key);
-                    if (e.Tier > mine) SetStoredTier(local, e.Key, e.Tier);
+                    bool found = false;
+                    for (int i = 0; i < local.Earned.Count; i++)
+                    {
+                        if (local.Earned[i].Key != e.Key) continue;
+                        found = true;
+                        if (e.Tier > local.Earned[i].Tier) local.Earned[i] = e;
+                    }
+                    if (!found) local.Earned.Add(e);
                 }
             }
+            if (cloud.EarnedSteps != null)
+                foreach (var e in cloud.EarnedSteps)
+                    AchievementCatalog.SetStep(local.EarnedSteps, e.Key, e.Step);
+            foreach (var e in local.EarnedSteps)
+                if (e.Step > AchievementCatalog.StoredStep(cloud, e.Key)) localAhead = true;
             foreach (var e in local.Earned)
-                if (e.Tier > AchievementCatalog.StoredTier(cloud, e.Key)) localAhead = true;
+            {
+                int theirs = 0;
+                if (cloud.Earned != null)
+                    foreach (var c in cloud.Earned)
+                        if (c.Key == e.Key) theirs = Math.Max(theirs, c.Tier);
+                if (e.Tier > theirs) localAhead = true;
+            }
 
             if (cloud.ShownBadgeTicks > local.ShownBadgeTicks)
             {

@@ -105,7 +105,7 @@ namespace StackSurge.UI
         }
 
         /// <summary>
-        /// Shows the badge the player chose ("chain:3") between the rank and the name, or the player's block when they
+        /// Shows the badge the player chose ("chain@6") between the rank and the name, or the player's block when they
         /// show none (see <see cref="PlayerEmblem"/>). Tapping a badge calls onTapped with the badge and the player's name.
         /// </summary>
         public void SetBadge(string badge, Action<string, string> onTapped)

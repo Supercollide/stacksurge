@@ -73,8 +73,14 @@ namespace StackSurge.Meta
     {
         public bool allowFriendRequests = true;
         public bool notifyFriendActivity = true;
-        /// <summary>The badge on this player's profile, "achievement:tier" (e.g. "chain:3"); "" for none.</summary>
+        /// <summary>The badge on this player's profile as app versions before ten tiers read it, "achievement:tier"
+        /// with six tiers (e.g. "chain:3"); "" for none.</summary>
         public string badge = "";
+        /// <summary>The same badge by its picture, "achievement@step" (e.g. "chain@6"); "" for none or from an older version.</summary>
+        public string badgeStep = "";
+
+        /// <summary>The badge to show for this player: by picture when published, else the older tier of six.</summary>
+        public string ShownBadge() => !string.IsNullOrEmpty(badgeStep) ? badgeStep : badge ?? "";
     }
 
     /// <summary>
@@ -860,11 +866,12 @@ namespace StackSurge.Meta
                 {
                     allowFriendRequests = _save.AllowFriendRequests,
                     notifyFriendActivity = _save.NotifyFriendActivity,
-                    badge = AchievementCatalog.PublicBadge(_save.Achievements)
+                    badge = AchievementCatalog.LegacyBadge(_save.Achievements),
+                    badgeStep = AchievementCatalog.PublicBadge(_save.Achievements),
                 };
                 var data = new Dictionary<string, object> { { SocialPrefsCloudSaveKey, prefs } };
                 await CloudSaveService.Instance.Data.Player.SaveAsync(data, new SaveOptions(new PublicWriteAccessClassOptions()));
-                Debug.Log($"[FriendsService] Social prefs published (allowRequests={prefs.allowFriendRequests}, notifyFriends={prefs.notifyFriendActivity}, badge={prefs.badge}).");
+                Debug.Log($"[FriendsService] Social prefs published (allowRequests={prefs.allowFriendRequests}, notifyFriends={prefs.notifyFriendActivity}, badge={prefs.badgeStep}).");
             }
             catch (Exception e)
             {
@@ -925,8 +932,8 @@ namespace StackSurge.Meta
             foreach (char c in playerId) hash = unchecked(hash * 31 + c);
             hash &= 0x7fffffff;
             var all = AchievementCatalog.All;
-            string badge = hash % 5 == 0 ? "" : $"{all[hash % all.Length].Key}:{1 + hash / 7 % AchievementCatalog.Tiers}";
-            return new SocialPrefs { badge = badge };
+            string badge = hash % 5 == 0 ? "" : $"{all[hash % all.Length].Key}@{AchievementCatalog.StepOf(1 + hash / 7 % AchievementCatalog.Tiers)}";
+            return new SocialPrefs { badgeStep = badge };
         }
 
         public async Task<bool> TargetAllowsRequestsAsync(string playerId)

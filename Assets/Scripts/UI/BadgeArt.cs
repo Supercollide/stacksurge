@@ -6,41 +6,35 @@ namespace StackSurge.UI
 {
     /// <summary>
     /// Badge and achievement icon sprites, loaded from Resources/Badges on first use.
-    /// Badges: RhosGFX "Vector Ranks" (CC0), steps 1, 3, 5, 7, 9 and 12 of one shape and colour per achievement.
-    /// Icons: gvesster "Free Icon Pack" (used unedited, as its licence requires). Licences: Assets/Art/Badges.
+    /// Badges: RhosGFX "Vector Ranks" (CC0), every shape and colour, at the ten steps the tiers use (all but 4 and 8);
+    /// each achievement names its set ("shield-master"). Icons: gvesster "Free Icon Pack" (used unedited, as its
+    /// licence requires). Licences: Assets/Art/Badges.
     /// </summary>
     public static class BadgeArt
     {
         static readonly Dictionary<string, Sprite> Cache = new Dictionary<string, Sprite>();
         static readonly Dictionary<Sprite, Sprite> TrimmedCache = new Dictionary<Sprite, Sprite>();
 
-        /// <summary>The badge for an achievement's tier (1-6), or null. The art grows with the tier inside a fixed
+        /// <summary>The badge for an achievement's tier (1-10), or null. The art grows with the tier inside a fixed
         /// square (tier 1 fills about 40% of it), which the tier strip uses to show rank by size.</summary>
-        public static Sprite Emblem(string key, int tier) =>
-            tier < 1 || tier > AchievementCatalog.Tiers ? null : Load($"Badges/{key}_{tier}");
+        public static Sprite Emblem(string key, int tier)
+        {
+            var def = AchievementCatalog.Find(key);
+            if (def == null || tier < 1 || tier > AchievementCatalog.Tiers) return null;
+            return Load($"Badges/{def.Art}-{AchievementCatalog.StepOf(tier)}");
+        }
 
         /// <summary>The same badge cut to the art's own bounds, so it fills its box whatever the tier.</summary>
         public static Sprite Trimmed(string key, int tier) => Trim(Emblem(key, tier));
 
-        /// <summary>The trimmed badge for a published value like "chain:3", or null for none.</summary>
+        /// <summary>The trimmed badge for a published value like "chain@6" (or an older "chain:3"), or null for none.</summary>
         public static Sprite TrimmedForBadge(string badge) =>
             AchievementCatalog.TryParseBadge(badge, out var def, out int tier) ? Trimmed(def.Key, tier) : null;
 
         public static Sprite Icon(string key) => Load($"Badges/Icons/{key}");
 
         /// <summary>The main colour of an achievement's badge art (tier meters, the profile card's band).</summary>
-        public static Color ColorOf(string key) => key switch
-        {
-            "score" => new Color32(0xF2, 0xB5, 0x3A, 0xFF),
-            "chain" => new Color32(0x4F, 0xD6, 0xC8, 0xFF),
-            "perfect" => new Color32(0x3D, 0x7B, 0xF0, 0xFF),
-            "rows" => new Color32(0xA3, 0xB1, 0xC2, 0xFF),
-            "bombs" => new Color32(0xE0, 0x39, 0x4E, 0xFF),
-            "runs" => new Color32(0xE0, 0x70, 0x48, 0xFF),
-            "streak" => new Color32(0xDD, 0x55, 0x40, 0xFF),
-            "daily" => new Color32(0x8A, 0x5C, 0xE6, 0xFF),
-            _ => UiSkin.Primary
-        };
+        public static Color ColorOf(string key) => AchievementCatalog.Find(key)?.Color ?? UiSkin.Primary;
 
         static Sprite Load(string path)
         {

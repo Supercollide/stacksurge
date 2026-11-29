@@ -39,7 +39,7 @@ namespace StackSurge.Meta
         [Header("Assets")]
         [SerializeField] private LeaderboardRowView _rowPrefab;
 
-        /// <summary>The badge on your own profile ("chain:3" or ""), shown on your row without a lookup.</summary>
+        /// <summary>The badge on your own profile ("chain@6" or ""), shown on your row without a lookup.</summary>
         public Func<string> OwnBadge;
         /// <summary>A badge on a row was tapped: (badge, player name).</summary>
         public Action<string, string> BadgeTapped;
@@ -617,7 +617,7 @@ namespace StackSurge.Meta
             foreach (string id in ids)
             {
                 if (!prefs.TryGetValue(id, out var p) || p == null) continue;
-                string badge = p.badge ?? "";
+                string badge = p.ShownBadge();
                 if (!_badges.TryGetValue(id, out string known) || known != badge)
                 {
                     _badges[id] = badge;

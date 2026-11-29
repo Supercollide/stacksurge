@@ -127,7 +127,7 @@ namespace StackSurge.UI
         public Action OnChallengesOpened;
         /// <summary>Opens the Achievements screen (menu button, profile badge). Set by the game.</summary>
         public Action OnAchievementsTriggered;
-        /// <summary>The badge on the player's profile ("chain:3", or "" for none). Set by the game.</summary>
+        /// <summary>The badge on the player's profile ("chain@6", or "" for none). Set by the game.</summary>
         public Func<string> GetProfileBadge;
         /// <summary>This player's ID, which picks their block when no badge is on show ("" when not known yet). Set by the game.</summary>
         public Func<string> GetProfilePlayerId;
@@ -561,6 +561,12 @@ namespace StackSurge.UI
         }
 
         /// <summary>Gives the profile card the current badge (or block). A change plays at once only while the menu is in view.</summary>
+        /// <summary>The achievements list changed: the card's badge may have new art or a new name.</summary>
+        public void RedrawProfileBadgeArt()
+        {
+            if (_profileCard != null) _profileCard.RedrawBadgeArt();
+        }
+
         void RefreshProfileBadge()
         {
             if (_profileCard == null) return;

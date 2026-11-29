@@ -405,6 +405,7 @@ namespace StackSurge
         {
             _achievements = new AchievementService(_save, _provider);
             _achievements.PublicBadgeChanged += OnPublicBadgeChanged;
+            AchievementCatalog.Changed += OnAchievementListChanged;
             _provider.AllChallengesDone += day => AnnounceBadges(_achievements.RecordAllChallengesDone(day));
 
             _achievementsUI = new GameObject("[AchievementsUI]").AddComponent<AchievementsUI>();
@@ -419,6 +420,15 @@ namespace StackSurge
             // Best score and streak from before achievements existed can already earn badges; the toast waits for the menu.
             AnnounceBadges(_achievements.CheckNewTiers());
             _ = SyncAchievementsAsync();
+        }
+
+        /// <summary>Remote Config brought a different achievements list: lowered goals may already be met.</summary>
+        void OnAchievementListChanged()
+        {
+            if (this == null || _achievements == null) return;
+            AnnounceBadges(_achievements.CheckNewTiers());
+            _view.RefreshMainMenuStats();
+            _view.RedrawProfileBadgeArt();
         }
 
         async Task SyncAchievementsAsync()
@@ -1022,6 +1032,8 @@ namespace StackSurge
             Bombs = _runBombs,
             Match5s = _runMatch5s,
             LongestChain = _score.BestChain,
+            Combos = _score.ComboClears,
+            ChainsMade = _score.ChainsMade,
         };
 
         bool HasEntireRowInMatch(System.Collections.Generic.HashSet<(int r, int c)> matchSet)
@@ -1198,6 +1210,7 @@ namespace StackSurge
                 _ = _achievements.SaveAsync();
             }
             NotificationService.Instance?.RecordRunCompleted(); // learns the usual play hour for reminder timing
+            GameplayAnalytics.RunEnded(CurrentRunStats(), _save.Streak);
 
             if (_provider != null)
             {

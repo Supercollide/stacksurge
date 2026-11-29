@@ -71,7 +71,7 @@ namespace StackSurge.UI
             return emblem;
         }
 
-        /// <summary>Shows the badge ("chain:3"), or the player's block when the badge is "" or unknown.</summary>
+        /// <summary>Shows the badge ("chain@6"), or the player's block when the badge is "" or unknown.</summary>
         public void Set(string badge, string playerId)
         {
             Sprite sprite = BadgeArt.TrimmedForBadge(badge);

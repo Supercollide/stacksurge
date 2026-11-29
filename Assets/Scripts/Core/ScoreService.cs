@@ -14,6 +14,10 @@ namespace StackSurge.Core
         /// <summary>Clears in a row so far, each within the combo window of the last. Unlike the multiplier it doesn't stop at 5.</summary>
         public int CurrentChain => _comboLinks;
         public int BestChain { get; private set; }
+        /// <summary>Clears made within the combo window of the one before, this run: a chain of 5 has 4.</summary>
+        public int ComboClears { get; private set; }
+        /// <summary>Chains of 2 or more clears this run, each counted once as its second clear lands.</summary>
+        public int ChainsMade { get; private set; }
         public float ComboWindow => _comboWindow;
 
         /// <summary>Seconds left to make the next clear before the chain (and combo) ends; 0 when no chain is running.</summary>
@@ -33,6 +37,8 @@ namespace StackSurge.Core
             TotalScore = 0;
             BestComboMultiplier = 1;
             BestChain = 0;
+            ComboClears = 0;
+            ChainsMade = 0;
             _carryMultiplier = 1f;
             _comboMultiplier = 1f;
             _comboLinks = 0;
@@ -87,6 +93,8 @@ namespace StackSurge.Core
                 {
                     _comboLinks++;
                     _comboMultiplier = Mathf.Min(_comboMultiplier + 1f, 5f);
+                    ComboClears++;
+                    if (_comboLinks == 2) ChainsMade++;
                 }
                 else
                 {

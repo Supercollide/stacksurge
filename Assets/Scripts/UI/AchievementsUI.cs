@@ -10,10 +10,11 @@ using UnityEngine.UI;
 namespace StackSurge.UI
 {
     /// <summary>
-    /// The Achievements screen, in two wells. Personal records: best score on a wide tile (the number the leaderboard
-    /// ranks by), longest chain and longest streak on half tiles, each with the record, the day it was set and its tier
-    /// meter. Awards for all-time totals: a grid of tiles, three to a row, each with its badge, a meter of six blocks for
-    /// its tiers and the progress to the next one. Tiles are raised like the board's blocks; the badge on the profile
+    /// The Achievements screen, in two wells. Personal records: the first record (best score, the number the
+    /// leaderboard ranks by) on a wide tile, the others two to a row on half tiles, each with the record, the day it was
+    /// set and its tier meter. Awards: a grid of tiles, three to a row, each with its badge, a meter of ten blocks for its
+    /// tiers and the progress to the next one. Which achievements go where comes from the list (Remote Config can change
+    /// it; the tiles are rebuilt when it does). Tiles are raised like the board's blocks; the badge on the profile
     /// has a gold edge and an "ON PROFILE" tag. Tapping a tile opens the details: every tier, progress to the next one,
     /// and the button that shows the badge on the profile.
     /// Built in code, on its own overlay canvas above the main UI (below Settings and toasts).
@@ -31,8 +32,14 @@ namespace StackSurge.UI
         TextMeshProUGUI _recordsCount;
         TextMeshProUGUI _awardsCount;
         ScrollRect _scroll;
+        Transform _recordsWell;
+        Transform _awardsWell;
         GridLayoutGroup _awardsGrid;
         readonly List<Tile> _tiles = new List<Tile>();
+        bool _hasHero;
+        int _halfRows;
+        int _awardTiles;
+        bool _tilesStale; // the list changed while the screen was closed
 
         // Details
         GameObject _detailObj;
@@ -102,6 +109,8 @@ namespace StackSurge.UI
         const float DetailEmblemSize = 230f;
         const float StripEmblemSize = 96f;
         const float BarHeight = 16f;
+        const float HeroBlock = 19f, HeroBlockGap = 4f; // ten tier blocks in about the length six used to take
+        const float Block = 16f, BlockGap = 3f;
 
         static readonly Color WellColor = new Color32(0x11, 0x18, 0x27, 0xFF);
         static readonly Color TileFace = new Color32(0x1E, 0x28, 0x40, 0xFF);
@@ -123,11 +132,32 @@ namespace StackSurge.UI
             _font = font != null ? font : TMP_Settings.defaultFontAsset;
             Build();
             if (_service != null) _service.Changed += OnChanged;
+            AchievementCatalog.Changed += OnListChanged;
         }
 
         void OnDestroy()
         {
             if (_service != null) _service.Changed -= OnChanged;
+            AchievementCatalog.Changed -= OnListChanged;
+        }
+
+        /// <summary>Remote Config changed the achievements: new tiles now if the screen is open, else when it opens.</summary>
+        void OnListChanged()
+        {
+            if (this == null) return;
+            if (!IsOpen)
+            {
+                _tilesStale = true;
+                return;
+            }
+            if (_detailDef != null)
+            {
+                _detailDef = null;
+                _detailObj.SetActive(false);
+            }
+            BuildTiles();
+            ResizeDialog();
+            Refresh();
         }
 
         void OnChanged()
@@ -189,28 +219,10 @@ namespace StackSurge.UI
             SetFixedHeight(hint.gameObject, HintHeight);
 
             Transform list = BuildScrollView(layoutObj.transform);
-            Transform records = AddWell(list, "Records", "PERSONAL RECORDS", out _recordsCount);
-            Transform awards = AddWell(list, "Awards", "AWARDS", out _awardsCount);
-            _awardsGrid = AddGrid(awards);
-
-            Transform halves = null;
-            bool heroDone = false;
-            foreach (var def in AchievementCatalog.All)
-            {
-                if (!def.IsRecord)
-                {
-                    _tiles.Add(BuildTile(_awardsGrid.transform, def, Kind.Award));
-                    continue;
-                }
-                if (!heroDone)
-                {
-                    heroDone = true; // the first record, best score, leads
-                    _tiles.Add(BuildTile(records, def, Kind.Hero));
-                    continue;
-                }
-                if (halves == null) halves = AddTileRow(records);
-                _tiles.Add(BuildTile(halves, def, Kind.Half));
-            }
+            _recordsWell = AddWell(list, "Records", "PERSONAL RECORDS", out _recordsCount);
+            _awardsWell = AddWell(list, "Awards", "AWARDS", out _awardsCount);
+            _awardsGrid = AddGrid(_awardsWell);
+            BuildTiles();
 
             var close = AddButton(layoutObj.transform, "CloseButton", "Close", UiSkin.Primary, out _, out _);
             SetFixedHeight(close.gameObject, CloseButtonHeight);
@@ -218,6 +230,58 @@ namespace StackSurge.UI
 
             BuildDetail();
             _overlayObj.SetActive(false);
+        }
+
+        /// <summary>
+        /// A tile for each achievement in the list: the first record leads on a wide tile, the other records go two to a
+        /// row, the rest are awards. A section with nothing in it is hidden.
+        /// </summary>
+        void BuildTiles()
+        {
+            foreach (var t in _tiles) t.Badge.rectTransform.DOKill();
+            _tiles.Clear();
+            for (int i = _recordsWell.childCount - 1; i >= 1; i--) Discard(_recordsWell.GetChild(i)); // keeps the header
+            for (int i = _awardsGrid.transform.childCount - 1; i >= 0; i--) Discard(_awardsGrid.transform.GetChild(i));
+            _hasHero = false;
+            _halfRows = 0;
+            _awardTiles = 0;
+
+            Transform halves = null;
+            int inRow = 0;
+            foreach (var def in AchievementCatalog.All)
+            {
+                if (!def.ListedAsRecord)
+                {
+                    _tiles.Add(BuildTile(_awardsGrid.transform, def, Kind.Award));
+                    _awardTiles++;
+                    continue;
+                }
+                if (!_hasHero)
+                {
+                    _hasHero = true;
+                    _tiles.Add(BuildTile(_recordsWell, def, Kind.Hero));
+                    continue;
+                }
+                if (halves == null || inRow == 2)
+                {
+                    halves = AddTileRow(_recordsWell);
+                    _halfRows++;
+                    inRow = 0;
+                }
+                _tiles.Add(BuildTile(halves, def, Kind.Half));
+                inRow++;
+            }
+            // A record alone on its row keeps half the width.
+            if (inRow == 1) new GameObject("Space", typeof(RectTransform)).transform.SetParent(halves, false);
+            _recordsWell.gameObject.SetActive(_hasHero);
+            _awardsWell.gameObject.SetActive(_awardTiles > 0);
+            _tilesStale = false;
+        }
+
+        static void Discard(Transform t)
+        {
+            t.SetParent(null, false); // out of the layout now; destroyed at the end of the frame
+            Destroy(t.gameObject);
         }
 
         void BuildHeader(Transform parent)
@@ -366,8 +430,8 @@ namespace StackSurge.UI
                     tile.Date = AddLine(f, 180f, 20f, 18f, 28f, 18, UiSkin.TextMuted, TextAlignmentOptions.MidlineRight);
                     tile.Date.fontStyle = FontStyles.Normal;
                     tile.Value = AddLine(f, 180f, 20f, 44f, 64f, 56, Color.white, TextAlignmentOptions.MidlineLeft, 32);
-                    tile.Meter = AddMeter(f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(180f, -120f), 22f, 5f);
-                    float meterWidth = MeterWidth(22f, 5f);
+                    tile.Meter = AddMeter(f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(180f, -120f), HeroBlock, HeroBlockGap);
+                    float meterWidth = MeterWidth(HeroBlock, HeroBlockGap);
                     tile.Count = AddLine(f, 180f + meterWidth + 14f, 20f, 120f, 22f, 18, UiSkin.TextMuted, TextAlignmentOptions.MidlineLeft);
                     tile.Count.fontStyle = FontStyles.Normal;
                     break;
@@ -378,13 +442,13 @@ namespace StackSurge.UI
                     tile.Value = AddLine(f, 132f, 14f, 46f, 48f, 40, Color.white, TextAlignmentOptions.MidlineLeft, 26);
                     tile.Date = AddLine(f, 132f, 14f, 96f, 24f, 18, UiSkin.TextMuted, TextAlignmentOptions.MidlineLeft, 14);
                     tile.Date.fontStyle = FontStyles.Normal;
-                    tile.Meter = AddMeter(f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(132f, -128f), 18f, 4f);
+                    tile.Meter = AddMeter(f, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(132f, -128f), Block, BlockGap);
                     break;
                 default:
                     tile.Badge = AddBadge(f, new Vector2(0.5f, 1f), new Vector2(0f, -18f), AwardBadgeSize);
                     tile.Name = AddLine(f, 8f, 8f, 160f, 28f, 21, Color.white, TextAlignmentOptions.Center, 16);
                     tile.Name.text = def.Name;
-                    tile.Meter = AddMeter(f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -198f), 18f, 4f);
+                    tile.Meter = AddMeter(f, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -198f), Block, BlockGap);
                     tile.Count = AddLine(f, 8f, 8f, 226f, 26f, 18, UiSkin.TextMuted, TextAlignmentOptions.Center, 14);
                     tile.Count.fontStyle = FontStyles.Normal;
                     break;
@@ -453,7 +517,7 @@ namespace StackSurge.UI
             return t;
         }
 
-        /// <summary>Six small blocks, one per tier, filled in the badge's colour as tiers are earned.</summary>
+        /// <summary>Small blocks, one per tier, filled in the badge's colour as tiers are earned.</summary>
         static Image[] AddMeter(Transform parent, Vector2 anchor, Vector2 pivot, Vector2 position, float block, float gap)
         {
             var obj = new GameObject("Tiers", typeof(RectTransform));
@@ -610,48 +674,67 @@ namespace StackSurge.UI
             }
         }
 
-        /// <summary>All six badges of the achievement in a row, each with the goal that earns it underneath. These keep
-        /// the art's own size, so higher tiers stand bigger.</summary>
+        /// <summary>All the achievement's badges in two even rows, each with the goal that earns it underneath. These
+        /// keep the art's own size, so higher tiers stand bigger.</summary>
         void BuildTierStrip(Transform parent)
         {
-            var strip = new GameObject("Tiers", typeof(RectTransform));
-            strip.transform.SetParent(parent, false);
-            SetFixedHeight(strip, StripEmblemSize + 34f);
-            var h = strip.AddComponent<HorizontalLayoutGroup>();
-            h.spacing = 12f;
-            h.childAlignment = TextAnchor.UpperCenter;
-            h.childControlWidth = h.childControlHeight = true;
-            h.childForceExpandWidth = h.childForceExpandHeight = false;
+            int tiers = AchievementCatalog.Tiers;
+            int perRow = tiers <= 6 ? tiers : (tiers + 1) / 2;
+            int rows = (tiers + perRow - 1) / perRow;
+            const float RowGap = 14f;
+            float rowHeight = StripEmblemSize + 34f;
 
-            _stripEmblems = new Image[AchievementCatalog.Tiers];
-            _stripGoals = new TextMeshProUGUI[AchievementCatalog.Tiers];
-            for (int t = 0; t < AchievementCatalog.Tiers; t++)
+            var block = new GameObject("Tiers", typeof(RectTransform));
+            block.transform.SetParent(parent, false);
+            SetFixedHeight(block, rows * rowHeight + (rows - 1) * RowGap);
+            var v = block.AddComponent<VerticalLayoutGroup>();
+            v.spacing = RowGap;
+            v.childAlignment = TextAnchor.UpperCenter;
+            v.childControlWidth = v.childControlHeight = true;
+            v.childForceExpandWidth = true;
+            v.childForceExpandHeight = false;
+
+            _stripEmblems = new Image[tiers];
+            _stripGoals = new TextMeshProUGUI[tiers];
+            for (int r = 0; r < rows; r++)
             {
-                var col = new GameObject("Tier" + (t + 1), typeof(RectTransform));
-                col.transform.SetParent(strip.transform, false);
-                var le = col.AddComponent<LayoutElement>();
-                le.minWidth = le.preferredWidth = StripEmblemSize;
-                le.minHeight = le.preferredHeight = StripEmblemSize + 34f;
+                var strip = new GameObject("Row" + (r + 1), typeof(RectTransform));
+                strip.transform.SetParent(block.transform, false);
+                SetFixedHeight(strip, rowHeight);
+                var h = strip.AddComponent<HorizontalLayoutGroup>();
+                h.spacing = 12f;
+                h.childAlignment = TextAnchor.UpperCenter;
+                h.childControlWidth = h.childControlHeight = true;
+                h.childForceExpandWidth = h.childForceExpandHeight = false;
 
-                var e = new GameObject("Badge", typeof(RectTransform));
-                e.transform.SetParent(col.transform, false);
-                var ert = (RectTransform)e.transform;
-                ert.anchorMin = ert.anchorMax = ert.pivot = new Vector2(0.5f, 1f);
-                ert.sizeDelta = new Vector2(StripEmblemSize, StripEmblemSize);
-                var img = e.AddComponent<Image>();
-                img.preserveAspect = true;
-                img.raycastTarget = false;
-                _stripEmblems[t] = img;
+                for (int t = r * perRow; t < Mathf.Min(tiers, (r + 1) * perRow); t++)
+                {
+                    var col = new GameObject("Tier" + (t + 1), typeof(RectTransform));
+                    col.transform.SetParent(strip.transform, false);
+                    var le = col.AddComponent<LayoutElement>();
+                    le.minWidth = le.preferredWidth = StripEmblemSize;
+                    le.minHeight = le.preferredHeight = rowHeight;
 
-                var goal = AddText(col.transform, "Goal", "", 22, FontStyles.Bold, UiSkin.TextMuted);
-                var grt = goal.rectTransform;
-                grt.anchorMin = new Vector2(0f, 0f);
-                grt.anchorMax = new Vector2(1f, 0f);
-                grt.pivot = new Vector2(0.5f, 0f);
-                grt.sizeDelta = new Vector2(20f, 32f); // a little wider than the column, for "750K"
-                goal.alignment = TextAlignmentOptions.Center;
-                goal.textWrappingMode = TextWrappingModes.NoWrap;
-                _stripGoals[t] = goal;
+                    var e = new GameObject("Badge", typeof(RectTransform));
+                    e.transform.SetParent(col.transform, false);
+                    var ert = (RectTransform)e.transform;
+                    ert.anchorMin = ert.anchorMax = ert.pivot = new Vector2(0.5f, 1f);
+                    ert.sizeDelta = new Vector2(StripEmblemSize, StripEmblemSize);
+                    var img = e.AddComponent<Image>();
+                    img.preserveAspect = true;
+                    img.raycastTarget = false;
+                    _stripEmblems[t] = img;
+
+                    var goal = AddText(col.transform, "Goal", "", 22, FontStyles.Bold, UiSkin.TextMuted);
+                    var grt = goal.rectTransform;
+                    grt.anchorMin = new Vector2(0f, 0f);
+                    grt.anchorMax = new Vector2(1f, 0f);
+                    grt.pivot = new Vector2(0.5f, 0f);
+                    grt.sizeDelta = new Vector2(20f, 32f); // a little wider than the column, for "750K"
+                    goal.alignment = TextAlignmentOptions.Center;
+                    goal.textWrappingMode = TextWrappingModes.NoWrap;
+                    _stripGoals[t] = goal;
+                }
             }
         }
 
@@ -670,7 +753,7 @@ namespace StackSurge.UI
                 int value = def.Value(p);
                 bool earned = tier > 0;
                 bool onProfile = earned && p.ShownBadge == def.Key;
-                if (def.IsRecord) { records += tier; recordTiers += AchievementCatalog.Tiers; }
+                if (def.ListedAsRecord) { records += tier; recordTiers += AchievementCatalog.Tiers; }
                 else { awards += tier; awardTiers += AchievementCatalog.Tiers; }
 
                 tile.Badge.sprite = BadgeArt.Trimmed(def.Key, Mathf.Max(1, tier));
@@ -679,26 +762,21 @@ namespace StackSurge.UI
                 tile.Outline.SetActive(onProfile);
                 tile.Tag.SetActive(onProfile);
 
-                if (def.IsRecord)
+                if (def.ListedAsRecord)
                 {
-                    tile.Value.text = RecordText(def, value);
+                    tile.Value.text = AchievementCatalog.FormatRecord(def.Format, value);
                     tile.Date.text = value <= 0 ? "No record yet" : FormatDate(def.SetAtTicks(p)) ?? "All-time best";
                     if (tile.Count != null) tile.Count.text = earned ? $"Tier {tier} of {AchievementCatalog.Tiers}" : "No badge yet";
                 }
                 else
                 {
                     tile.Name.color = earned ? Color.white : UiSkin.TextMuted;
-                    tile.Count.text = tier >= AchievementCatalog.Tiers ? "Every tier earned" : $"{N(value)} / {N(def.Goals[tier])}";
+                    tile.Count.text = tier >= AchievementCatalog.Tiers ? "Every tier earned"
+                        : $"{AchievementCatalog.FormatNumber(def.Format, value)} / {AchievementCatalog.FormatNumber(def.Format, def.Goals[tier])}";
                 }
             }
             _recordsCount.text = $"{records} / {recordTiers}";
             _awardsCount.text = $"{awards} / {awardTiers}";
-        }
-
-        static string RecordText(AchievementDef def, int value)
-        {
-            if (def.Key == "streak") return value == 1 ? "1 day" : $"{N(Mathf.Max(0, value))} days";
-            return N(Mathf.Max(0, value));
         }
 
         void RefreshDetail()
@@ -732,11 +810,12 @@ namespace StackSurge.UI
                 _detailBarFill.anchorMax = new Vector2(fill, 1f);
                 _detailBarFill.gameObject.SetActive(fill > 0f);
                 _detailBarFillImage.color = BadgeArt.ColorOf(def.Key);
-                _detailProgress.text = $"{N(value)} / {N(goal)}";
+                _detailProgress.text = $"{AchievementCatalog.FormatNumber(def.Format, value)} / {AchievementCatalog.FormatNumber(def.Format, goal)}";
             }
             else
             {
-                _detailProgress.text = def.IsRecord ? $"Record: {N(value)}" : $"{N(value)} so far";
+                _detailProgress.text = def.IsRecord ? $"Record: {AchievementCatalog.FormatRecord(def.Format, value)}"
+                    : $"{AchievementCatalog.FormatNumber(def.Format, value)} so far";
             }
 
             for (int t = 0; t < AchievementCatalog.Tiers; t++)
@@ -744,7 +823,7 @@ namespace StackSurge.UI
                 bool has = t < tier;
                 _stripEmblems[t].sprite = BadgeArt.Emblem(def.Key, t + 1);
                 _stripEmblems[t].color = has ? Color.white : LockedTierTint;
-                _stripGoals[t].text = AchievementCatalog.Compact(def.Goals[t]);
+                _stripGoals[t].text = AchievementCatalog.FormatCompact(def.Format, def.Goals[t]);
                 _stripGoals[t].color = has ? Color.white : UiSkin.TextMuted;
             }
 
@@ -753,8 +832,6 @@ namespace StackSurge.UI
             _profileButtonLabel.text = shown ? "Remove from profile" : "Show on profile";
             _profileButtonBg.color = shown ? UiSkin.SurfaceRaised : UiSkin.Primary;
         }
-
-        static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
 
         /// <summary>"Nov 21, 2026" in the player's time zone, or null when the date isn't known.</summary>
         static string FormatDate(long utcTicks)
@@ -818,6 +895,7 @@ namespace StackSurge.UI
             _detailDef = null;
             _detailObj.SetActive(false);
             _overlayObj.SetActive(true);
+            if (_tilesStale) BuildTiles();
             ResizeDialog();
             Refresh();
 
@@ -866,12 +944,11 @@ namespace StackSurge.UI
             float cellWidth = Mathf.Floor((inner - (Columns - 1) * TileGap) / Columns);
             _awardsGrid.cellSize = new Vector2(cellWidth, AwardHeight);
 
-            int awards = _awardsGrid.transform.childCount;
-            int rows = (awards + Columns - 1) / Columns;
+            int rows = (_awardTiles + Columns - 1) / Columns;
             float well = WellPadTop + WellHeaderHeight + WellSpacing + WellPadBottom;
-            float recordsWell = well + HeroHeight + WellSpacing + HalfHeight;
-            float awardsWell = well + rows * AwardHeight + Mathf.Max(0, rows - 1) * TileGap;
-            float list = recordsWell + ListSpacing + awardsWell;
+            float recordsWell = _hasHero ? well + HeroHeight + _halfRows * (WellSpacing + HalfHeight) : 0f;
+            float awardsWell = _awardTiles > 0 ? well + rows * AwardHeight + Mathf.Max(0, rows - 1) * TileGap : 0f;
+            float list = recordsWell + (_hasHero && _awardTiles > 0 ? ListSpacing : 0f) + awardsWell;
 
             float safeFraction = Screen.height > 0 ? Mathf.Clamp01(Screen.safeArea.height / Screen.height) : 1f;
             float desired = 2 * DialogPadding + HeaderHeight + HintHeight + list + CloseButtonHeight + 3 * SectionSpacing;

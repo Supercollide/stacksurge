@@ -230,7 +230,7 @@ namespace StackSurge.UI
             _emblem.Clear();
         }
 
-        /// <summary>Shows the badge the player chose ("chain:3"), or their block when they show none.</summary>
+        /// <summary>Shows the badge the player chose ("chain@6"), or their block when they show none.</summary>
         public void SetEmblem(string badge, string playerId)
         {
             EnsureEmblem();

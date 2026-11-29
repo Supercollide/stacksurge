@@ -286,7 +286,7 @@ namespace StackSurge.UI
 
         // ── State ───────────────────────────────────────────────────────
         /// <summary>
-        /// Sets what the card shows: a badge ("chain:3", or "" for none) and the player ID that picks the block.
+        /// Sets what the card shows: a badge ("chain@6", or "" for none) and the player ID that picks the block.
         /// The first call draws it at once. After that a change waits for <see cref="PlayChanges"/> or
         /// <see cref="PlayEntrance"/>, unless animateNow is true (the menu is in view).
         /// </summary>
@@ -308,6 +308,14 @@ namespace StackSurge.UI
         }
 
         bool Pending => _badge != _shownBadge || (!HasBadge(_badge) && _playerId != _shownId);
+
+        /// <summary>The achievements list changed (Remote Config): draws the badge on show again with its current art,
+        /// colour and name. Skipped while a change is on its way: that draws them anyway.</summary>
+        public void RedrawBadgeArt()
+        {
+            if (!_drawn || Pending || (_motion != null && _motion.IsActive())) return;
+            Finish();
+        }
 
         /// <summary>A motion is already on its way to the look the card should show.</summary>
         bool Heading => _motion != null && _motion.IsActive() && _motionBadge == _badge && _motionId == _playerId;

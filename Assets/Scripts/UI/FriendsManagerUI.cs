@@ -504,7 +504,7 @@ namespace StackSurge.UI
             foreach (var (row, id) in rows)
             {
                 if (row == null) continue;
-                string badge = prefs != null && !string.IsNullOrEmpty(id) && prefs.TryGetValue(id, out var p) && p != null ? p.badge : "";
+                string badge = prefs != null && !string.IsNullOrEmpty(id) && prefs.TryGetValue(id, out var p) && p != null ? p.ShownBadge() : "";
                 row.SetEmblem(badge, id);
             }
         }

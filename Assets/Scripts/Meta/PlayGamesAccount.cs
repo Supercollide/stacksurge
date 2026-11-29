@@ -31,7 +31,7 @@ namespace StackSurge.Meta
         {
             public string Name;
             public int BestScore;
-            /// <summary>The badge on their profile ("chain:3"), or "".</summary>
+            /// <summary>The badge on their profile ("chain@6"), or "".</summary>
             public string Badge;
         }
 

@@ -205,6 +205,15 @@ namespace StackSurge.Meta
             if (fixedSet != null) _fixedSet = fixedSet;
             var pool = ReadChallengeList("challenge_pool");
             if (pool != null) _pool = pool;
+            if (response.requestOrigin == ConfigOrigin.Remote) ApplyAchievements();
+        }
+
+        /// <summary>The achievements list from a fresh answer (a failed fetch's old cached copy doesn't count: the
+        /// device keeps its own copy of the last list that arrived).</summary>
+        static void ApplyAchievements()
+        {
+            try { AchievementCatalog.ApplyRemote(RemoteConfigService.Instance.appConfig.GetJson(AchievementCatalog.RemoteConfigKey, "")); }
+            catch (Exception e) { Debug.LogWarning("[ChallengeProvider] Applying the achievements list failed: " + e.Message); }
         }
 
         static ChallengeDefinition[] ReadChallengeList(string key)
@@ -300,6 +309,7 @@ namespace StackSurge.Meta
                 // Only a fresh answer from the server counts; a failed fetch falls back to an old cached copy.
                 if (fresh)
                 {
+                    ApplyAchievements();
                     _fixedSet = ReadChallengeList("daily_challenges");
                     _pool = ReadChallengeList("challenge_pool") ?? ChallengePool.ToDefinitions(ChallengePool.BuiltIn());
                     var kept = KeptSet(TodayUtc);

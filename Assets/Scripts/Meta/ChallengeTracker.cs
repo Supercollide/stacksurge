@@ -13,6 +13,8 @@ namespace StackSurge.Meta
         public int Bombs;          // bombs set off
         public int Match5s;        // matches of 5 or more tiles in one line
         public int LongestChain;   // most clears in a row, each within the combo window of the last
+        public int Combos;         // clears made within the combo window of the one before
+        public int ChainsMade;     // chains of 2 or more clears
     }
 
     /// <summary>
