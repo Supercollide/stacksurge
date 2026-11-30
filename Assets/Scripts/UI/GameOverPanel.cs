@@ -455,9 +455,12 @@ namespace StackSurge.UI
                 _streakNext.color = UiSkin.TextMuted;
             }
 
+            // The bars are this stretch of seven, numbered by streak day: a 12-day streak shows 8 to 14.
+            int firstDay = streak - day + 1;
             var rewardHint = new Color(UiSkin.Accent.r, UiSkin.Accent.g, UiSkin.Accent.b, 0.35f);
             for (int i = 0; i < 7; i++)
             {
+                _dayLetters[i].text = (firstDay + i).ToString();
                 bool reached = i < day;
                 bool isToday = i == day - 1;
                 bool rewardDay = i == 6;
