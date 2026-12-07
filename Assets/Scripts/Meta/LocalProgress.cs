@@ -155,7 +155,10 @@ namespace StackSurge.Meta
             }
         }
 
-        public static void RegisterRunEnd(int score, SaveData data)
+        /// <summary>Saves a run's score. Only a completed game (game over, not a run ended from the pause menu) passes
+        /// countsForStreak, so only that keeps the daily streak going and sets LastPlayDate, which the streak reminder
+        /// and the Days played count go by.</summary>
+        public static void RegisterRunEnd(int score, SaveData data, bool countsForStreak)
         {
             // The daily leaderboard best stays on UTC days (matches the server board); the streak uses local days.
             var today = DateTime.UtcNow.Date;
@@ -173,7 +176,7 @@ namespace StackSurge.Meta
                 data.DailyBest = score;
             }
 
-            UpdateStreak(data, DateTime.Now.Date);
+            if (countsForStreak) UpdateStreak(data, DateTime.Now.Date);
             Save(data);
         }
 

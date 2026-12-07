@@ -893,9 +893,10 @@ namespace StackSurge.UI
                 return;
             }
 
+            // Only a finished run (game over) counts toward the streak, "play N runs" and Runs played.
             ShowConfirmDialog(
                 "End this run?",
-                $"Your score of {FormatScore(score)} will be saved.",
+                $"Your score of {FormatScore(score)} will be saved. Only finished runs count toward your streak and run totals.",
                 "END RUN",
                 "CANCEL",
                 onConfirm: () =>
@@ -3246,6 +3247,9 @@ namespace StackSurge.UI
 
             _confirmBodyText = CreateTmp(panelGo.transform, "Body", 30, FontStyles.Normal, TextAlignmentOptions.Center);
             _confirmBodyText.color = new Color(0.85f, 0.87f, 0.92f);
+            _confirmBodyText.enableAutoSizing = true; // a three-line body shrinks rather than spilling onto the buttons
+            _confirmBodyText.fontSizeMin = 22f;
+            _confirmBodyText.fontSizeMax = 30f;
             var bodyRt = _confirmBodyText.rectTransform;
             bodyRt.anchoredPosition = new Vector2(0f, -120f);
             bodyRt.sizeDelta = new Vector2(-60f, 110f);

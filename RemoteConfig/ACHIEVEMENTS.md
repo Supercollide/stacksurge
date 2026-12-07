@@ -45,14 +45,14 @@ The achievements appear on screen in the same order as in the list.
 | `longest_run` | Longest run, in seconds | record |
 | `longest_chain` | Longest chain (clears in a row, each within 3 seconds of the last) | record |
 | `longest_streak` | Longest daily streak, in days | record |
-| `runs` | Runs finished | total |
+| `runs` | Runs finished (game over; a run ended from the pause menu doesn't count) | total |
 | `row_clears` | Row clears | total |
 | `perfect_clears` | Perfect clears | total |
 | `bombs` | Bombs set off | total |
 | `combos` | Clears made within 3 seconds of the one before | total |
 | `chains` | Chains of 2 or more clears | total |
 | `daily_challenge_days` | Days with all 3 daily challenges done | total |
-| `days_played` | Days with at least one finished run | total |
+| `days_played` | Days with at least one finished run, the same days the streak counts | total |
 | `time_played` | Every run's length added up, in seconds | total |
 | `points` | Every run's score added up | total |
 
@@ -75,7 +75,7 @@ At the end of each run the game sends a `runEnded` event to Unity Analytics, fro
 
 1. In the Unity Cloud dashboard, open Analytics, then Event Manager, with the **production** environment selected.
 2. Create a custom event called `runEnded`.
-3. Give it these parameters, all of type integer: `runScore`, `runSeconds`, `longestChain`, `combos`, `chainsMade`, `rowClears`, `perfectClears`, `bombs`, `match5s`, `dailyStreak`.
+3. Give it these parameters: `runCompleted` as a boolean (false when the run was ended from the pause menu), and `runScore`, `runSeconds`, `longestChain`, `combos`, `chainsMade`, `rowClears`, `perfectClears`, `bombs`, `match5s` and `dailyStreak` as integers.
 
 Runs played before the event exists aren't counted, and the Editor never sends it.
 

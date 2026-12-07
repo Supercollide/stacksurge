@@ -153,7 +153,7 @@ namespace StackSurge.Meta
         public List<(AchievementDef def, int tier)> RecordRun(RunStats run)
         {
             var p = Progress;
-            p.Runs++;
+            if (run.Completed) p.Runs++; // like the streak, Runs played counts completed games only
             p.RowClears += Mathf.Max(0, run.RowsCleared);
             p.PerfectClears += Mathf.Max(0, run.PerfectClears);
             p.Bombs += Mathf.Max(0, run.Bombs);

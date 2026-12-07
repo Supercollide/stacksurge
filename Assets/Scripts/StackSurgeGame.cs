@@ -219,6 +219,7 @@ namespace StackSurge
                 _leaderboardManager.BadgeTapped = ShowBadgeInfo;
             }
             if (_leaderboardManager != null) _leaderboardManager.Prefetch(); // the first open already has its list
+            _ = CatchUpAllTimeHighAsync();
 
             _view.UpdateLoadingStatus(_provider.IsOnline ? "ONLINE" : "NO INTERNET, PLAYING OFFLINE");
             _provider.WentOnline -= OnWentOnline;
@@ -359,6 +360,7 @@ namespace StackSurge
                 await RestorePlayerNameAsync(force: true);
                 if (_friendsService != null) await _friendsService.RestartForSignedInPlayerAsync();
                 if (_leaderboardService != null) await _leaderboardService.SubmitAllTimeBestAsync(_save.AllTimeHigh);
+                await CatchUpAllTimeHighAsync(); // the other player's best may be higher than this phone's
                 await _provider.SaveAsync();
                 if (_achievements != null) await _achievements.SyncAsync();
                 if (_leaderboardManager != null) _leaderboardManager.Prefetch();
@@ -435,8 +437,36 @@ namespace StackSurge
         {
             await _achievements.SyncAsync(); // a reinstall gets its badges back here
             if (this == null) return;
+            RaiseAllTimeHigh(_save.Achievements.BestScore); // and its best score
             AnnounceBadges(_achievements.CloudMergeEarned);
             _view.RefreshMainMenuStats();
+        }
+
+        /// <summary>
+        /// Raises this phone's all-time high to a better score kept elsewhere: the all-time board or the best score in
+        /// the cloud copy of the achievements. The phone's own copy only knows runs played on this install, so a
+        /// reinstall, a new phone or a Play Games switch would otherwise show less than the board does.
+        /// </summary>
+        void RaiseAllTimeHigh(long score)
+        {
+            if (score <= _save.AllTimeHigh || score > int.MaxValue) return;
+            Debug.Log($"[StackSurgeGame] All-time high {_save.AllTimeHigh} raised to {score} from the server.");
+            _save.AllTimeHigh = (int)score;
+            // The Best score record follows; the board doesn't say when the score was set, so the date goes unknown.
+            var p = _save.Achievements;
+            if (p != null && score > p.BestScore) { p.BestScore = (int)score; p.BestScoreTicks = 0; }
+            LocalProgress.Save(_save);
+            if (_achievements != null) AnnounceBadges(_achievements.CheckNewTiers());
+            if (_view != null) _view.RefreshMainMenuStats();
+        }
+
+        /// <summary>Reads this player's all-time board entry and raises the all-time high to it (online only).</summary>
+        async Task CatchUpAllTimeHighAsync()
+        {
+            if (_leaderboardService == null || _provider == null || !_provider.IsOnline) return;
+            var entry = await _leaderboardService.GetPlayerEntryAsync(LeaderboardScope.AllTime);
+            if (this == null || entry == null) return;
+            RaiseAllTimeHigh((long)entry.Value.Score);
         }
 
         const string LastPlayerIdKey = "last_player_id";
@@ -613,6 +643,7 @@ namespace StackSurge
                 if (_leaderboardManager.IsOpen) _ = _leaderboardManager.RefreshLeaderboard();
                 else _leaderboardManager.Prefetch();
             }
+            _ = CatchUpAllTimeHighAsync();
         }
 
         /// <summary>
@@ -1159,7 +1190,7 @@ namespace StackSurge
 
         void EndRun()
         {
-            bool isNewBest = RecordRun();
+            bool isNewBest = RecordRun(completed: true);
             SfxPlayer.Play(isNewBest ? Sfx.NewBest : Sfx.GameOver);
             _view.ShowGameOver(new GameOverData
             {
@@ -1186,6 +1217,7 @@ namespace StackSurge
             var defs = _provider?.ActiveChallenges;
             if (defs == null) return null;
             var run = CurrentRunStats();
+            run.Completed = true; // only game over shows this
             var values = new int[defs.Length];
             for (int i = 0; i < defs.Length; i++)
                 values[i] = defs[i] == null ? 0 : ChallengeTracker.RunValue(defs[i].Type, run, runEnded: true);
@@ -1194,23 +1226,28 @@ namespace StackSurge
 
         /// <summary>
         /// Saves the finished run: challenges, best scores, streak, cloud save and leaderboard submission.
-        /// Shared by game over and by ending a run from the pause menu. Returns true for a new all-time best.
+        /// Shared by game over and by ending a run from the pause menu. Only a completed game (game over) counts as a
+        /// run: toward the daily streak and its reward, Days played, Runs played and the "play N runs" challenge. A run
+        /// ended early still counts its score, clears, time and the rest.
+        /// Returns true for a new all-time best.
         /// </summary>
-        bool RecordRun()
+        bool RecordRun(bool completed)
         {
             _playing = false;
             ClearTapBuffer();
-            _challenges.TickRun(CurrentRunStats(), runEnded: true);
+            var run = CurrentRunStats();
+            run.Completed = completed;
+            _challenges.TickRun(run, runEnded: true);
             int previousBest = _save.AllTimeHigh; // capture before RegisterRunEnd updates it
-            LocalProgress.RegisterRunEnd(_score.TotalScore, _save);
-            _streakRewardThisRun = StreakReward.TryGrant(_save, _provider);
+            LocalProgress.RegisterRunEnd(_score.TotalScore, _save, countsForStreak: completed);
+            _streakRewardThisRun = completed && StreakReward.TryGrant(_save, _provider);
             if (_achievements != null)
             {
-                AnnounceBadges(_achievements.RecordRun(CurrentRunStats()));
+                AnnounceBadges(_achievements.RecordRun(run));
                 _ = _achievements.SaveAsync();
             }
             NotificationService.Instance?.RecordRunCompleted(); // learns the usual play hour for reminder timing
-            GameplayAnalytics.RunEnded(CurrentRunStats(), _save.Streak);
+            GameplayAnalytics.RunEnded(run, _save.Streak);
 
             if (_provider != null)
             {
@@ -1233,14 +1270,14 @@ namespace StackSurge
             if (this != null && _view != null) _view.SetGameOverRank(rank);
         }
 
-        /// <summary>Pause → Main Menu (after the confirm dialog): the run counts, exactly like a game over.</summary>
+        /// <summary>Pause → Main Menu (after the confirm dialog): the run is saved like a game over, but doesn't count toward the streak.</summary>
         void QuitRunToMainMenu()
         {
             if (_playing && !_inTutorial)
             {
                 StopAllCoroutines(); // an in-flight clear/rise sequence must not end the run a second time
                 _resolvingMatches = false;
-                RecordRun();
+                RecordRun(completed: false);
             }
             GoToMainMenuFromGameOver();
         }
@@ -1252,7 +1289,7 @@ namespace StackSurge
             {
                 StopAllCoroutines();
                 _resolvingMatches = false;
-                RecordRun();
+                RecordRun(completed: false);
             }
             StartTutorial();
         }

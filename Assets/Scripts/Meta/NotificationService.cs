@@ -1021,7 +1021,7 @@ namespace StackSurge.Meta
         private bool TryPlanStreakReminder(DateTime now, int hour, out PlannedReminder reminder)
         {
             reminder = default;
-            if (_save.Streak < 2) return false;
+            if (_save.Streak < 1) return false;
             if (!LocalProgress.TryGetLastPlayDay(_save, out DateTime lastPlay)) return false;
 
             DateTime atRiskDay = lastPlay.Date.AddDays(1);
@@ -1042,8 +1042,9 @@ namespace StackSurge.Meta
             reminder = new PlannedReminder
             {
                 Slot = StreakSlot,
-                Title = $"🔥 {_save.Streak}-day streak on the line",
-                Body = "One quick game keeps it going.",
+                // A 1-day streak is one game old: "on the line" oversells it, so it asks for day 2 instead.
+                Title = _save.Streak == 1 ? "Make it 2 days in a row" : $"🔥 {_save.Streak}-day streak on the line",
+                Body = _save.Streak == 1 ? "Finish a game today to keep your streak going." : "One quick game keeps it going.",
                 FireTime = fire,
                 Priority = 0
             };

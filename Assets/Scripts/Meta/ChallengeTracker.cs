@@ -15,6 +15,7 @@ namespace StackSurge.Meta
         public int LongestChain;   // most clears in a row, each within the combo window of the last
         public int Combos;         // clears made within the combo window of the one before
         public int ChainsMade;     // chains of 2 or more clears
+        public bool Completed;     // set once the run is over: true for game over, false when it was ended from the pause menu
     }
 
     /// <summary>
@@ -42,7 +43,7 @@ namespace StackSurge.Meta
         /// <summary>
         /// Called each match-resolve wave and at run end to update challenge progress.
         /// </summary>
-        /// <param name="runEnded">True only for the final call, which is when "play N runs" counts the run.</param>
+        /// <param name="runEnded">True only for the final call, which is when "play N runs" counts the run, if it was completed (game over).</param>
         /// <summary>What this run alone counts toward a challenge of the given type (no earlier runs added).</summary>
         public static int RunValue(ChallengeType type, RunStats run, bool runEnded) => type switch
         {
@@ -54,7 +55,7 @@ namespace StackSurge.Meta
             ChallengeType.BombsInRun => run.Bombs,
             ChallengeType.Match5InRun => run.Match5s,
             ChallengeType.ChainInRun => run.LongestChain,
-            ChallengeType.RunsToday => runEnded ? 1 : 0,
+            ChallengeType.RunsToday => runEnded && run.Completed ? 1 : 0,
             _ => 0
         };
 
