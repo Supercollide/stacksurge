@@ -122,7 +122,7 @@ namespace StackSurge.UI
             BuildPlate(onEmblemTapped);
             BuildIdentity(name);
             StatRow("AllTimeRow", "ALL-TIME HIGH", allTime, RowTop);
-            StatRow("DailyBestRow", "DAILY BEST", dailyBest, RowTop + RowStep);
+            StatRow("DailyBestRow", "TODAY'S BEST", dailyBest, RowTop + RowStep);
             StreakTile(streak);
             if (nameInput != null) Place((RectTransform)nameInput.transform, Pad, InputTop, _width - 2 * Pad - SaveWidth - 12f, InputHeight, transform);
             if (save != null) Place((RectTransform)save.transform, _width - Pad - SaveWidth, InputTop, SaveWidth, InputHeight, transform);
