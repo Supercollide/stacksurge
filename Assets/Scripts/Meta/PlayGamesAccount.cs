@@ -40,7 +40,7 @@ namespace StackSurge.Meta
         /// <summary>The player ID that chose to stay this phone's player rather than switch; the dialog then doesn't open by itself.</summary>
         const string KeptPrefKey = "playgames_kept_player";
         /// <summary>Sign-in profile for the short look at the other player, so this phone's saved session isn't replaced.</summary>
-        const string PeekProfile = "playgames_peek";
+        internal const string PeekProfile = "playgames_peek";
 
         readonly IOnlineConnection _connection;
         readonly Action _signedOut;

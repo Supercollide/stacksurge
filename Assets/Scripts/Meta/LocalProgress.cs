@@ -43,10 +43,13 @@ namespace StackSurge.Meta
         public bool TutorialCompleted;
 
         /// <summary>
-        /// Score queued while offline, waiting to be submitted to the leaderboard on next connection.
-        /// -1 means no pending score.
+        /// The best score not yet on every leaderboard: kept from the moment a game ends until all three boards have it,
+        /// so a game closed mid-send, or played offline, still sends it on the next sign-in. -1 means none.
         /// </summary>
         public int PendingLeaderboardScore = -1;
+        /// <summary>When that score was made (UTC ticks), so a late send skips a daily or weekly board that has reset
+        /// since. 0 when unknown (queued by an older version): it then goes to the all-time board only.</summary>
+        public long PendingLeaderboardScoreTicks;
         public string PendingPlayerName = "";      // a name changed while offline, sent on the next sign-in
 
         // ── Notification Settings & State ──────────────────────────────

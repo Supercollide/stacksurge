@@ -77,9 +77,11 @@ namespace StackSurge.Meta
         }
 
         // ── Submit ──────────────────────────────────────────────────────────
+        static readonly string[] AllBoards = { DailyLeaderboardId, WeeklyLeaderboardId, AllTimeLeaderboardId };
+
         /// <summary>
-        /// Submits the player's score. If offline the score is saved locally and will be
-        /// flushed automatically on the next online session.
+        /// Submits the player's score to the daily, weekly and all-time boards. The score is kept on the phone first and
+        /// cleared once every board has it, so a game closed mid-send, or played offline, sends it on the next sign-in.
         /// The dashboard "Best score" update type means UGS only stores the value if it is higher.
         /// </summary>
         /// <param name="score">The run's score.</param>
@@ -90,53 +92,70 @@ namespace StackSurge.Meta
             // Google's pre-launch robots play real runs; keep them off the leaderboard (not queued either).
             if (PlayTestDevice.IsTestLab) return;
 
-            await ReconnectIfOfflineAsync(userAction: false);
-            if (!_isOnline)
-            {
-                QueueForLater(score);
-                return;
-            }
+            QueueForLater(score, DateTime.UtcNow.Ticks);
 
-            if (await SubmitToCloudAsync(score, previousBest))
+            await ReconnectIfOfflineAsync(userAction: false);
+            if (!CanSend) return; // sent with the next score or sign-in
+
+            if (await SubmitToCloudAsync(score, previousBest, AllBoards))
             {
+                // Every board now holds this score or better, which covers a queued score that wasn't higher.
+                if (_save != null && _save.PendingLeaderboardScore >= 0 && _save.PendingLeaderboardScore <= score)
+                    ClearQueue();
                 if (_save != null && _save.PendingLeaderboardScore >= 0) _ = FlushPendingScoreAsync();
-            }
-            else
-            {
-                QueueForLater(score); // signed in but the connection dropped; sent with the next score or sign-in
             }
         }
 
-        /// <summary>Keeps the best score that couldn't be sent, for the next successful submit or sign-in.</summary>
-        void QueueForLater(int score)
+        /// <summary>
+        /// Online as this phone's own player. False while the game is briefly signed in as a linked Play Games player
+        /// to show their profile, so nothing of this phone's goes to that player's entries.
+        /// </summary>
+        bool CanSend => _isOnline && AuthenticationService.Instance.Profile != PlayGamesAccount.PeekProfile;
+
+        /// <summary>Keeps the best score not yet on every board, with when it was made, for the next sign-in.</summary>
+        void QueueForLater(int score, long madeTicks)
         {
             if (_save == null || score <= _save.PendingLeaderboardScore) return;
             _save.PendingLeaderboardScore = score;
+            _save.PendingLeaderboardScoreTicks = madeTicks;
             LocalProgress.Save(_save);
-            Debug.Log($"[LeaderboardService] Score {score} queued for later upload.");
         }
 
-        // ── Flush pending offline score ─────────────────────────────────────
+        void ClearQueue()
+        {
+            _save.PendingLeaderboardScore = -1;
+            _save.PendingLeaderboardScoreTicks = 0;
+            LocalProgress.Save(_save);
+        }
+
+        // ── Flush pending score ─────────────────────────────────────────────
         bool _flushing;
 
         private async Task FlushPendingScoreAsync()
         {
-            if (_flushing || _save == null || _save.PendingLeaderboardScore < 0) return;
+            if (_flushing || _save == null || _save.PendingLeaderboardScore < 0 || !CanSend) return;
             _flushing = true;
             try
             {
                 int pending = _save.PendingLeaderboardScore;
-                Debug.Log($"[LeaderboardService] Flushing queued score: {pending}");
+                long made = _save.PendingLeaderboardScoreTicks;
+                Debug.Log($"[LeaderboardService] Sending queued score: {pending}");
+
+                // A late score still counts for all time, but for today or this week only if that board hasn't reset
+                // since the game was played (otherwise yesterday's score would show on today's board).
+                var boards = new List<string> { AllTimeLeaderboardId };
+                foreach (string id in new[] { DailyLeaderboardId, WeeklyLeaderboardId })
+                {
+                    bool? samePeriod = await StillSamePeriodAsync(id, made);
+                    if (samePeriod == null) return; // couldn't check; try again with the next score or sign-in
+                    if (samePeriod.Value) boards.Add(id);
+                }
 
                 // Previous best unknown for a queued score; skip friend notifications to avoid spurious pushes.
-                bool sent = await SubmitToCloudAsync(pending, previousBest: int.MaxValue);
+                bool sent = await SubmitToCloudAsync(pending, previousBest: int.MaxValue, boards);
 
-                // Clear the queue only when every board took it, and only if no higher score was queued meanwhile.
-                if (sent && _save.PendingLeaderboardScore == pending)
-                {
-                    _save.PendingLeaderboardScore = -1;
-                    LocalProgress.Save(_save);
-                }
+                // Clear the queue only when the boards took it, and only if no higher score was queued meanwhile.
+                if (sent && _save.PendingLeaderboardScore == pending) ClearQueue();
             }
             finally
             {
@@ -144,29 +163,57 @@ namespace StackSurge.Meta
             }
         }
 
-        // ── Internal submit ─────────────────────────────────────────────────
-        /// <summary>Sends the score to the daily, weekly and all-time boards. True when all three took it.</summary>
-        private async Task<bool> SubmitToCloudAsync(int score, int previousBest)
+        /// <summary>
+        /// True when the board hasn't reset since the given time, false when it has (or the time is unknown),
+        /// null when the server couldn't be asked.
+        /// </summary>
+        static async Task<bool?> StillSamePeriodAsync(string leaderboardId, long madeTicks)
         {
-            bool allSent = true, allTimeSent = false;
-            foreach (string leaderboardId in new[] { DailyLeaderboardId, WeeklyLeaderboardId, AllTimeLeaderboardId })
+            if (madeTicks <= 0) return false;
+            try
             {
-                try
-                {
-                    await LeaderboardsService.Instance.AddPlayerScoreAsync(leaderboardId, score);
-                    Debug.Log($"[LeaderboardService] Score {score} submitted to '{leaderboardId}'.");
-                    if (leaderboardId == AllTimeLeaderboardId) allTimeSent = true;
-                }
-                catch (Exception e)
-                {
-                    allSent = false;
-                    Debug.LogWarning($"[LeaderboardService] Submit failed for '{leaderboardId}': " + e.Message);
-                }
+                // The most recent archived version ends where the current period starts.
+                var versions = await LeaderboardsService.Instance.GetVersionsAsync(leaderboardId, new GetVersionsOptions { Limit = 1 });
+                if (versions?.Results == null || versions.Results.Count == 0) return true; // never reset
+                DateTime end = versions.Results[0].End;
+                DateTime periodStart = end.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(end, DateTimeKind.Utc) : end.ToUniversalTime();
+                return new DateTime(madeTicks, DateTimeKind.Utc) >= periodStart;
             }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[LeaderboardService] Couldn't read when '{leaderboardId}' last reset: " + e.Message);
+                return null;
+            }
+        }
+
+        // ── Internal submit ─────────────────────────────────────────────────
+        /// <summary>
+        /// Sends the score to the given boards, all at once rather than one after another, so a game closed right after
+        /// the game over doesn't leave the later boards without it. True when every board took it.
+        /// </summary>
+        private async Task<bool> SubmitToCloudAsync(int score, int previousBest, IReadOnlyList<string> boards)
+        {
+            bool[] sent = await Task.WhenAll(boards.Select(id => SendToBoardAsync(id, score)));
 
             // The "you passed a friend" push is about the all-time board, so only once that board has the score.
-            if (allTimeSent) await NotifyOvertakenFriendsAsync(score, previousBest);
-            return allSent;
+            int allTime = Array.IndexOf(boards.ToArray(), AllTimeLeaderboardId);
+            if (allTime >= 0 && sent[allTime]) await NotifyOvertakenFriendsAsync(score, previousBest);
+            return sent.All(s => s);
+        }
+
+        static async Task<bool> SendToBoardAsync(string leaderboardId, int score)
+        {
+            try
+            {
+                await LeaderboardsService.Instance.AddPlayerScoreAsync(leaderboardId, score);
+                Debug.Log($"[LeaderboardService] Score {score} submitted to '{leaderboardId}'.");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[LeaderboardService] Submit failed for '{leaderboardId}': " + e.Message);
+                return false;
+            }
         }
 
         /// <summary>
@@ -327,12 +374,13 @@ namespace StackSurge.Meta
 
         /// <summary>
         /// Puts a best score on the all-time board only (the board keeps the higher of the two). For the best score a
-        /// phone brings along when it switches to another player: no friend pushes, and the daily and weekly boards
-        /// are left alone because the score wasn't set today.
+        /// phone brings along when it switches to another player, and for a best the board is missing (a game closed
+        /// while its score was being sent): no friend pushes, and the daily and weekly boards are left alone because
+        /// the score may not be from today.
         /// </summary>
         public async Task SubmitAllTimeBestAsync(int score)
         {
-            if (score <= 0 || PlayTestDevice.IsTestLab || !_isOnline) return;
+            if (score <= 0 || PlayTestDevice.IsTestLab || !CanSend) return;
             try
             {
                 await LeaderboardsService.Instance.AddPlayerScoreAsync(AllTimeLeaderboardId, score);

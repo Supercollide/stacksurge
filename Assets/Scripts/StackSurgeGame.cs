@@ -460,13 +460,18 @@ namespace StackSurge
             if (_view != null) _view.RefreshMainMenuStats();
         }
 
-        /// <summary>Reads this player's all-time board entry and raises the all-time high to it (online only).</summary>
+        /// <summary>
+        /// Lines up this player's all-time board entry and the phone's all-time high, both ways (online only): the phone
+        /// takes a higher score from the board, and the board gets the phone's best when it has none or a lower one,
+        /// which repairs a best whose send was cut off by the game closing.
+        /// </summary>
         async Task CatchUpAllTimeHighAsync()
         {
             if (_leaderboardService == null || _provider == null || !_provider.IsOnline) return;
             var entry = await _leaderboardService.GetPlayerEntryAsync(LeaderboardScope.AllTime);
-            if (this == null || entry == null) return;
-            RaiseAllTimeHigh((long)entry.Value.Score);
+            if (this == null) return;
+            if (entry != null) RaiseAllTimeHigh((long)entry.Value.Score);
+            if (_save.AllTimeHigh > (entry?.Score ?? 0)) await _leaderboardService.SubmitAllTimeBestAsync(_save.AllTimeHigh);
         }
 
         const string LastPlayerIdKey = "last_player_id";
