@@ -874,7 +874,7 @@ namespace StackSurge.Meta
             if (LocalProgress.NormalizeDailyState(_save)) LocalProgress.Save(_save);
 
             string lateNudgeBefore = _save.LastLateStreakNudgeDay;
-            foreach (var reminder in PlanReminders(DateTime.Now))
+            foreach (var reminder in PlanReminders(LocalClock.Now))
                 ScheduleReminder(reminder);
             if (_save.LastLateStreakNudgeDay != lateNudgeBefore) LocalProgress.Save(_save);
         }
@@ -895,7 +895,7 @@ namespace StackSurge.Meta
         public void RecordRunCompleted()
         {
             if (_save == null) return;
-            LocalProgress.RecordPlayHour(_save, DateTime.Now.Hour);
+            LocalProgress.RecordPlayHour(_save, LocalClock.Now.Hour);
             LocalProgress.Save(_save);
         }
 
@@ -930,7 +930,7 @@ namespace StackSurge.Meta
         private void ScheduleSlots(params int[] ids)
         {
             if (_save == null || !_save.NotifyReminders) return;
-            foreach (var reminder in PlanReminders(DateTime.Now))
+            foreach (var reminder in PlanReminders(LocalClock.Now))
                 if (Array.IndexOf(ids, reminder.Slot.Id) >= 0) ScheduleReminder(reminder);
         }
 
@@ -1059,13 +1059,13 @@ namespace StackSurge.Meta
         {
             reminder = default;
 
-            DateTime nowUtc = now.ToUniversalTime();
+            DateTime nowUtc = LocalClock.ToUtc(now);
             string todayUtc = nowUtc.Date.ToString("yyyy-MM-dd"); // same format as LocalProgress.DailyDate
             if (_save.DailyDate != todayUtc || _save.DailyBest <= 0) return false;
 
             // Assumes the daily board resets at 00:00 UTC; keep in sync with the UGS dashboard reset schedule.
             DateTime resetUtc = DateTime.SpecifyKind(nowUtc.Date.AddDays(1), DateTimeKind.Utc);
-            DateTime fireLocal = resetUtc.AddHours(-2).ToLocalTime();
+            DateTime fireLocal = LocalClock.FromUtc(resetUtc.AddHours(-2));
 
             if (fireLocal <= now.AddMinutes(1)) return false;
             TimeSpan timeOfDay = fireLocal.TimeOfDay;
@@ -1168,7 +1168,9 @@ namespace StackSurge.Meta
             {
                 Title = title,
                 Text = body,
-                FireTime = fireTime,
+                // Reminder times are readings of the phone's clock (LocalClock). Handed over as the moment they stand
+                // for, the plugin has no local time of its own to get wrong.
+                FireTime = LocalClock.ToUtc(fireTime),
                 SmallIcon = SmallIconName,                // white status-bar glyph instead of a flattened app icon
                 Color = BrandColor,
                 Style = NotificationStyle.BigTextStyle,   // full body when expanded instead of a ~45-character cut

@@ -79,8 +79,23 @@ namespace StackSurge.Meta
         /// <summary>The same badge by its picture, "achievement@step" (e.g. "chain@6"); "" for none or from an older version.</summary>
         public string badgeStep = "";
 
+        /// <summary>The daily streak when this was published; -1 from app versions that don't publish streaks.</summary>
+        public int streak = -1;
+        /// <summary>When that streak runs out, in UTC ticks: the end of the day after the player's last finished game,
+        /// in their own time zone. 0 with no streak.</summary>
+        public long streakEndsUtcTicks;
+        /// <summary>The player's longest streak ever; -1 from app versions that don't publish streaks.</summary>
+        public int longestStreak = -1;
+
         /// <summary>The badge to show for this player: by picture when published, else the older tier of six.</summary>
         public string ShownBadge() => !string.IsNullOrEmpty(badgeStep) ? badgeStep : badge ?? "";
+
+        /// <summary>False for players on app versions from before streaks were published.</summary>
+        public bool SharesStreaks() => streak >= 0 && longestStreak >= 0;
+
+        /// <summary>The streak as it stands now: 0 once the day it had to be kept by has ended, even if the player
+        /// hasn't opened the game since to publish that.</summary>
+        public int StreakNow(DateTime utcNow) => streak > 0 && utcNow.Ticks < streakEndsUtcTicks ? streak : 0;
     }
 
     /// <summary>
@@ -854,7 +869,19 @@ namespace StackSurge.Meta
         }
 
         // ── Public social preferences (Cloud Save, public access) ───────────
-        /// <summary>Writes the local player's social preferences where any other player can read them.</summary>
+        // The streak values last published, so a finished game only writes again when one of them changed.
+        private (int streak, long endsTicks, int longest)? _publishedStreaks;
+
+        /// <summary>The streak values to publish now: the streak, when it runs out, and the longest ever.</summary>
+        private (int streak, long endsTicks, int longest) CurrentStreaks()
+        {
+            int streak = Math.Max(0, _save.Streak);
+            long ends = LocalProgress.StreakEndsUtc(_save)?.Ticks ?? 0L;
+            int longest = Math.Max(streak, _save.Achievements != null ? _save.Achievements.BestStreak : 0);
+            return (streak, ends, longest);
+        }
+
+        /// <summary>Writes the local player's social preferences, shown badge and streaks where any other player can read them.</summary>
         public async Task PublishSocialPrefsAsync()
         {
             if (!_isOnline || _save == null) return;
@@ -862,16 +889,21 @@ namespace StackSurge.Meta
 
             try
             {
+                var streaks = CurrentStreaks();
                 var prefs = new SocialPrefs
                 {
                     allowFriendRequests = _save.AllowFriendRequests,
                     notifyFriendActivity = _save.NotifyFriendActivity,
                     badge = AchievementCatalog.LegacyBadge(_save.Achievements),
                     badgeStep = AchievementCatalog.PublicBadge(_save.Achievements),
+                    streak = streaks.streak,
+                    streakEndsUtcTicks = streaks.endsTicks,
+                    longestStreak = streaks.longest,
                 };
                 var data = new Dictionary<string, object> { { SocialPrefsCloudSaveKey, prefs } };
                 await CloudSaveService.Instance.Data.Player.SaveAsync(data, new SaveOptions(new PublicWriteAccessClassOptions()));
-                Debug.Log($"[FriendsService] Social prefs published (allowRequests={prefs.allowFriendRequests}, notifyFriends={prefs.notifyFriendActivity}, badge={prefs.badgeStep}).");
+                _publishedStreaks = streaks;
+                Debug.Log($"[FriendsService] Social prefs published (allowRequests={prefs.allowFriendRequests}, notifyFriends={prefs.notifyFriendActivity}, badge={prefs.badgeStep}, streak={prefs.streak}, longest={prefs.longestStreak}).");
             }
             catch (Exception e)
             {
@@ -879,21 +911,36 @@ namespace StackSurge.Meta
             }
         }
 
+        /// <summary>After a finished game: publishes again only if the streak, the day it runs out or the longest
+        /// streak changed (in practice once a day), so friends see today's streak on the player's profile.</summary>
+        public Task PublishStreaksIfChangedAsync()
+        {
+            if (_save == null || _publishedStreaks == CurrentStreaks()) return Task.CompletedTask;
+            return PublishSocialPrefsAsync();
+        }
+
         /// <summary>
         /// Reads another player's public social preferences. Defaults to permissive when unavailable.
         /// Only successful reads are cached, so a network blip is retried next time instead of being
         /// remembered as "allows everything".
         /// </summary>
-        public async Task<SocialPrefs> GetSocialPrefsAsync(string playerId)
+        public async Task<SocialPrefs> GetSocialPrefsAsync(string playerId) =>
+            await TryGetSocialPrefsAsync(playerId) ?? new SocialPrefs();
+
+        /// <summary>
+        /// Like <see cref="GetSocialPrefsAsync"/>, but null when they could not be read (offline or a service error)
+        /// instead of the permissive defaults, for screens that should say so rather than guess.
+        /// </summary>
+        public async Task<SocialPrefs> TryGetSocialPrefsAsync(string playerId)
         {
-            if (string.IsNullOrEmpty(playerId)) return new SocialPrefs();
+            if (string.IsNullOrEmpty(playerId)) return null;
 
             if (_prefsCache.TryGetValue(playerId, out var cached) && DateTime.UtcNow - cached.fetchedUtc < PrefsCacheTtl)
                 return cached.prefs;
 
-            var prefs = new SocialPrefs();
-            if (!_isOnline) return _useSampleData ? SamplePrefs(playerId) : prefs;
+            if (!_isOnline) return _useSampleData ? SamplePrefs(playerId) : null;
 
+            var prefs = new SocialPrefs();
             try
             {
                 var keys = new HashSet<string> { SocialPrefsCloudSaveKey };
@@ -907,7 +954,7 @@ namespace StackSurge.Meta
             {
                 // Not cached: the defaults are a guess, not the player's choice.
                 Debug.LogWarning($"[FriendsService] GetSocialPrefs for {playerId} failed: " + e.Message);
-                return prefs;
+                return null;
             }
 
             _prefsCache[playerId] = (prefs, DateTime.UtcNow);
@@ -933,7 +980,12 @@ namespace StackSurge.Meta
             hash &= 0x7fffffff;
             var all = AchievementCatalog.All;
             string badge = hash % 5 == 0 ? "" : $"{all[hash % all.Length].Key}@{AchievementCatalog.StepOf(1 + hash / 7 % AchievementCatalog.Tiers)}";
-            return new SocialPrefs { badgeStep = badge };
+            var prefs = new SocialPrefs { badgeStep = badge };
+            if (playerId.Contains("gamma")) return prefs; // one sample friend on an older version: no streaks published
+            prefs.streak = 1 + hash / 3 % 20;
+            prefs.streakEndsUtcTicks = DateTime.UtcNow.AddHours(20).Ticks;
+            prefs.longestStreak = prefs.streak + hash / 11 % 40;
+            return prefs;
         }
 
         public async Task<bool> TargetAllowsRequestsAsync(string playerId)

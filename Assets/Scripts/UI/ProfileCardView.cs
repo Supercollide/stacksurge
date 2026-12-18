@@ -40,11 +40,17 @@ namespace StackSurge.UI
         const float RowHeight = 63f;
         const float RowStep = 76f;
         const float StreakTop = PlateTop + PlateSize + 15f;
-        const float StreakHeight = 76f;
+        const float StreakHeight = 76f;      // the caption and the number, which a taller tile centres
+        const float MenuStreakHeight = RowTop + RowStep + RowHeight - StreakTop; // your own tile ends level with the rows beside it
+        const float StreakNoteTop = 66f;     // the countdown line, under the number
+        const float StreakNoteHeight = 22f;
         const float InputTop = 384f;
         const float InputHeight = 60f;
         const float SaveWidth = 120f;
         const float BoltWidth = 140f, BoltHeight = 215f;
+        // Another player's card: three score rows beside the tile, and two streak tiles under it, ending level with the last row.
+        const float PlayerTileHeight = 80f;
+        const float PlayerTileGap = RowTop + 2 * RowStep + RowHeight - StreakTop - 2 * PlayerTileHeight;
 
         /// <summary>How far the tallest badge rises above the card's top edge (the menu keeps this much room clear).</summary>
         public const float BadgeRise = ArtBox + ArtBase - PlateTop - PlateSize;
@@ -64,6 +70,9 @@ namespace StackSurge.UI
         static readonly Color RowStroke = new Color32(0x3A, 0x42, 0x58, 0xFF);
         static readonly Color StreakFill = new Color32(0x43, 0x3E, 0x2F, 0xFF);
         static readonly Color StreakStroke = new Color32(0x6E, 0x5B, 0x2E, 0xFF);
+        // The countdown while today's game is still to play: white, chosen by the owner, so it stands apart from the gold
+        // day count above it (10.7:1 on the streak tile).
+        static readonly Color CountdownDue = Color.white;
 
         /// <summary>The badge or block on the tile. There are two, so the old one can sink while the new one drops.</summary>
         class Look
@@ -123,13 +132,43 @@ namespace StackSurge.UI
             BuildIdentity(name);
             StatRow("AllTimeRow", "ALL-TIME HIGH", allTime, RowTop);
             StatRow("DailyBestRow", "TODAY'S BEST", dailyBest, RowTop + RowStep);
-            StreakTile(streak);
+            StreakTile("StreakTile", "STREAK", streak, StreakTop, MenuStreakHeight, withCountdown: true);
             if (nameInput != null) Place((RectTransform)nameInput.transform, Pad, InputTop, _width - 2 * Pad - SaveWidth - 12f, InputHeight, transform);
             if (save != null) Place((RectTransform)save.transform, _width - Pad - SaveWidth, InputTop, SaveWidth, InputHeight, transform);
 
             // The prefab's own header, stat boxes, streak row and name label give way to the layout above.
             foreach (string old in new[] { "CardHeader", "StatsText", "HighScores", "Streak", "Divider", "NameLabelTitle" })
                 if (transform.Find(old) is Transform t) t.gameObject.SetActive(false);
+        }
+
+        /// <summary>
+        /// Builds another player's card on an empty rect: the same band, badge and name as on yours, their best today,
+        /// this week and all time beside the badge, and their streak and longest streak under it. The note shares the
+        /// streak tiles' place, for players whose game doesn't publish streaks; the caller shows one or the other
+        /// (each text's parent is its tile).
+        /// </summary>
+        public static ProfileCardView BuildPlayerCard(RectTransform card, TMP_FontAsset font, TMP_Text name,
+            TMP_Text today, TMP_Text week, TMP_Text allTime, TMP_Text streak, TMP_Text longestStreak, TMP_Text streakNote)
+        {
+            var view = card.gameObject.AddComponent<ProfileCardView>();
+            view._card = card;
+            view._font = font;
+            card.sizeDelta = new Vector2(card.sizeDelta.x, CardHeight);
+            view._width = card.sizeDelta.x;
+            var cardImage = card.GetComponent<Image>();
+            view._cardColor = cardImage != null ? cardImage.color : UiSkin.Surface;
+            if (cardImage != null) UiSprites.ApplyRounded(cardImage, CardRadius);
+
+            view.BuildBand();
+            view.BuildPlate(null);
+            view.BuildIdentity(name);
+            view.StatRow("TodayRow", "TODAY", today, RowTop);
+            view.StatRow("WeekRow", "THIS WEEK", week, RowTop + RowStep);
+            view.StatRow("AllTimeRow", "ALL TIME", allTime, RowTop + 2 * RowStep);
+            view.StreakTile("StreakTile", "STREAK", streak, StreakTop, PlayerTileHeight);
+            view.StreakTile("LongestTile", "LONGEST STREAK", longestStreak, StreakTop + PlayerTileHeight + PlayerTileGap, PlayerTileHeight);
+            view.NoteTile(streakNote, StreakTop, 2 * PlayerTileHeight + PlayerTileGap);
+            return view;
         }
 
         // ── Build ───────────────────────────────────────────────────────
@@ -255,9 +294,125 @@ namespace StackSurge.UI
             if (score.TryGetComponent(out LayoutElement element)) element.ignoreLayout = true;
         }
 
-        void StreakTile(TMP_Text streak)
+        void StreakTile(string name, string label, TMP_Text streak, float top, float height, bool withCountdown = false)
         {
-            var tile = Box("StreakTile", transform, Pad, StreakTop, PlateSize, StreakHeight);
+            var tile = StreakTileFrame(name, top, height);
+            float inset = (height - StreakHeight) * 0.5f; // a taller tile keeps the caption and number centred in it
+
+            var caption = AddText(tile, "Label", 16f, LabelColor);
+            Place(caption.rectTransform, 0f, inset + 8f, PlateSize, 22f, tile);
+            caption.text = label;
+            caption.characterSpacing = 4f;
+            caption.alignment = TextAlignmentOptions.Center;
+
+            if (streak == null) return;
+            Place(streak.rectTransform, 8f, inset + 30f, PlateSize - 16f, 36f, tile);
+            streak.alignment = TextAlignmentOptions.Center;
+            streak.textWrappingMode = TextWrappingModes.NoWrap;
+            streak.enableAutoSizing = true;
+            streak.fontSizeMax = 28f;
+            streak.fontSizeMin = 18f;
+            streak.color = UiSkin.Accent;
+            if (streak.TryGetComponent(out LayoutElement element)) element.ignoreLayout = true;
+
+            if (!withCountdown) return;
+            _streakCaption = caption.rectTransform;
+            _streakNumber = streak.rectTransform;
+            _streakInset = inset;
+            _streakNote = AddText(tile, "Countdown", 17f, LabelColor);
+            Place(_streakNote.rectTransform, 6f, StreakNoteTop, PlateSize - 12f, StreakNoteHeight, tile);
+            _streakNote.alignment = TextAlignmentOptions.Center;
+            _streakNote.gameObject.SetActive(false);
+        }
+
+        // ── Streak countdown (your own card) ────────────────────────────
+        RectTransform _streakCaption, _streakNumber;
+        TextMeshProUGUI _streakNote;
+        float _streakInset;
+        DateTime? _streakEndsUtc, _reportedPassed;
+        Action _onStreakPassed;
+        float _nextNoteTime;
+
+        /// <summary>"Resets in 5h 12m": how long a streak has left. Minutes alone under an hour.</summary>
+        public static string ResetsIn(TimeSpan left)
+        {
+            if (left.TotalMinutes < 1) return "Resets in under 1m";
+            int hours = (int)left.TotalHours;
+            return hours > 0 ? $"Resets in {hours}h {left.Minutes}m" : $"Resets in {left.Minutes}m";
+        }
+
+        /// <summary>
+        /// Shows how long the streak has before it runs out (null: no streak, no line), counting down while the card is
+        /// on screen. <paramref name="onPassed"/> is called once when that moment goes by with the card open.
+        /// </summary>
+        public void SetStreakDeadline(DateTime? endsUtc, Action onPassed)
+        {
+            _streakEndsUtc = endsUtc;
+            _onStreakPassed = onPassed;
+            RefreshStreakNote();
+        }
+
+        void Update()
+        {
+            if (_streakNote != null && _streakEndsUtc.HasValue && Time.unscaledTime >= _nextNoteTime) RefreshStreakNote();
+        }
+
+        void RefreshStreakNote()
+        {
+            _nextNoteTime = Time.unscaledTime + 1f;
+            if (_streakNote == null) return;
+
+            TimeSpan left = _streakEndsUtc.HasValue ? _streakEndsUtc.Value - DateTime.UtcNow : TimeSpan.Zero;
+            if (left <= TimeSpan.Zero)
+            {
+                ShowStreakNote(null, false);
+                // Told once per deadline: the handler redraws the card, which sets the deadline again.
+                if (_streakEndsUtc.HasValue && _reportedPassed != _streakEndsUtc)
+                {
+                    _reportedPassed = _streakEndsUtc;
+                    _onStreakPassed?.Invoke();
+                }
+                return;
+            }
+            // Under a day left means today's game is still to play: the line takes the streak's own colour.
+            ShowStreakNote(ResetsIn(left), left.TotalHours < 24);
+        }
+
+        void ShowStreakNote(string text, bool dueToday)
+        {
+            bool show = !string.IsNullOrEmpty(text);
+            if (show)
+            {
+                _streakNote.text = text;
+                _streakNote.color = dueToday ? CountdownDue : LabelColor;
+            }
+            if (_streakNote.gameObject.activeSelf == show) return;
+            _streakNote.gameObject.SetActive(show);
+            // With the line, the caption and number move up to make room; without it they sit centred as before.
+            float y = show ? -1f : _streakInset;
+            Transform tile = _streakNote.transform.parent;
+            Place(_streakCaption, 0f, y + 8f, PlateSize, 22f, tile);
+            Place(_streakNumber, 8f, y + 28f + (show ? 0f : 2f), PlateSize - 16f, 36f, tile);
+        }
+
+        /// <summary>A streak-coloured tile holding a short wrapped message, in place of the streak tiles.</summary>
+        void NoteTile(TMP_Text note, float top, float height)
+        {
+            var tile = StreakTileFrame("StreakNoteTile", top, height);
+            if (note == null) return;
+            Place(note.rectTransform, 18f, 14f, PlateSize - 36f, height - 28f, tile);
+            note.font = _font;
+            note.fontSize = 22f;
+            note.fontStyle = FontStyles.Normal;
+            note.color = LabelColor;
+            note.alignment = TextAlignmentOptions.Center;
+            note.textWrappingMode = TextWrappingModes.Normal;
+            note.raycastTarget = false;
+        }
+
+        RectTransform StreakTileFrame(string name, float top, float height)
+        {
+            var tile = Box(name, transform, Pad, top, PlateSize, height);
             var fill = tile.gameObject.AddComponent<Image>();
             UiSprites.ApplyRounded(fill, 14f);
             fill.color = StreakFill;
@@ -266,22 +421,7 @@ namespace StackSurge.UI
             UiSprites.ApplyRoundedOutline(frame, 14f);
             frame.color = StreakStroke;
             frame.raycastTarget = false;
-
-            var caption = AddText(tile, "Label", 16f, LabelColor);
-            Place(caption.rectTransform, 0f, 8f, PlateSize, 22f, tile);
-            caption.text = "STREAK";
-            caption.characterSpacing = 4f;
-            caption.alignment = TextAlignmentOptions.Center;
-
-            if (streak == null) return;
-            Place(streak.rectTransform, 8f, 30f, PlateSize - 16f, 36f, tile);
-            streak.alignment = TextAlignmentOptions.Center;
-            streak.textWrappingMode = TextWrappingModes.NoWrap;
-            streak.enableAutoSizing = true;
-            streak.fontSizeMax = 28f;
-            streak.fontSizeMin = 18f;
-            streak.color = UiSkin.Accent;
-            if (streak.TryGetComponent(out LayoutElement element)) element.ignoreLayout = true;
+            return tile;
         }
 
         // ── State ───────────────────────────────────────────────────────
@@ -305,6 +445,18 @@ namespace StackSurge.UI
                 return;
             }
             if (animateNow) PlayChanges();
+        }
+
+        /// <summary>Shows a player's look as if the card had just been built, then plays the entrance: for a card that
+        /// shows different players in turn, so a new one never reads as the last one changing badge.</summary>
+        public void Present(string badge, string playerId)
+        {
+            StopMotion();
+            _badge = badge ?? "";
+            _playerId = playerId ?? "";
+            _drawn = true;
+            Finish();
+            PlayEntrance();
         }
 
         bool Pending => _badge != _shownBadge || (!HasBadge(_badge) && _playerId != _shownId);

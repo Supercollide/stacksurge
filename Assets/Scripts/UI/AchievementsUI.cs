@@ -837,7 +837,7 @@ namespace StackSurge.UI
         static string FormatDate(long utcTicks)
         {
             if (utcTicks <= 0 || utcTicks > DateTime.MaxValue.Ticks) return null;
-            return new DateTime(utcTicks, DateTimeKind.Utc).ToLocalTime().ToString("MMM d, yyyy", CultureInfo.InvariantCulture);
+            return LocalClock.FromUtc(new DateTime(utcTicks, DateTimeKind.Utc)).ToString("MMM d, yyyy", CultureInfo.InvariantCulture);
         }
 
         void OnTileTapped(Tile tile)

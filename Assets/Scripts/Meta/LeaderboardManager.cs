@@ -43,6 +43,8 @@ namespace StackSurge.Meta
         public Func<string> OwnBadge;
         /// <summary>A badge on a row was tapped: (badge, player name).</summary>
         public Action<string, string> BadgeTapped;
+        /// <summary>A friend's row was tapped: (player ID, name, badge). Null leaves rows untappable.</summary>
+        public Action<string, string, string> FriendTapped;
 
         /// <summary>True while the leaderboard panel is visible (used by the Android Back handler).</summary>
         public bool IsOpen => _leaderboardRoot != null && _leaderboardRoot.activeSelf;
@@ -137,6 +139,116 @@ namespace StackSurge.Meta
 
             LoadSavedBoard();
             RefreshLeaderboardScopeUi();
+        }
+
+        // --- RESET COUNTDOWN ---
+        // "Resets in 6h 50m" under the title of the daily and weekly boards. The daily board resets at 00:00 UTC, which
+        // the rest of the game assumes too; Unity is asked for the scheduled time of either board when it can be
+        // reached, and the weekly answer is kept on the device so the line also shows offline.
+
+        /// <summary>Asks the server when a board next resets (UTC); null when it can't say.</summary>
+        public Func<LeaderboardScope, Task<DateTime?>> NextResetLookup;
+
+        const string WeeklyResetPrefsKey = "LeaderboardReset.Weekly";
+        const float ResetNoteGap = 46f;    // from the top of the title down to the note
+        const float ResetNoteHeight = 30f;
+        const float ResetNoteFontSize = 24f;
+
+        readonly Dictionary<LeaderboardScope, DateTime> _nextResetUtc = new Dictionary<LeaderboardScope, DateTime>();
+        readonly HashSet<LeaderboardScope> _resetLookupRunning = new HashSet<LeaderboardScope>();
+        TextMeshProUGUI _resetNote;
+        float _nextResetNoteTick;
+
+        void Update()
+        {
+            if (!IsOpen || Time.unscaledTime < _nextResetNoteTick) return; // unscaled: the panel can open with the clock stopped
+            _nextResetNoteTick = Time.unscaledTime + 1f;
+            RefreshResetNote();
+        }
+
+        /// <summary>"Resets in 6h 50m", "Resets in 5d 3h" for the weekly board, minutes alone under an hour.</summary>
+        public static string ResetsIn(TimeSpan left)
+        {
+            if (left.TotalMinutes < 1) return "Resets in under 1m";
+            if (left.TotalHours >= 24) return $"Resets in {left.Days}d {left.Hours}h";
+            return left.TotalHours >= 1 ? $"Resets in {left.Hours}h {left.Minutes}m" : $"Resets in {left.Minutes}m";
+        }
+
+        void RefreshResetNote()
+        {
+            DateTime? next = KnownNextResetUtc(_activeScope);
+            if (next == null && _activeScope != LeaderboardScope.AllTime) _ = LookUpNextResetAsync(_activeScope);
+
+            if (next == null && _resetNote == null) return;
+            EnsureResetNote();
+            if (_resetNote != null) _resetNote.text = next.HasValue ? ResetsIn(next.Value - DateTime.UtcNow) : string.Empty;
+        }
+
+        /// <summary>The next reset as far as this phone knows it, or null (always null for the all-time board).</summary>
+        DateTime? KnownNextResetUtc(LeaderboardScope scope)
+        {
+            if (scope == LeaderboardScope.AllTime) return null;
+            DateTime now = DateTime.UtcNow;
+            if (_nextResetUtc.TryGetValue(scope, out var known) && known > now) return known;
+
+            if (scope == LeaderboardScope.Weekly
+                && long.TryParse(PlayerPrefs.GetString(WeeklyResetPrefsKey, ""), out long ticks)
+                && ticks > now.Ticks && ticks < now.AddDays(8).Ticks)
+                return new DateTime(ticks, DateTimeKind.Utc);
+
+            // Until Unity answers: the daily board's schedule. The weekly board's day of the week isn't known offline.
+            return scope == LeaderboardScope.Daily ? DateTime.SpecifyKind(now.Date.AddDays(1), DateTimeKind.Utc) : (DateTime?)null;
+        }
+
+        async Task LookUpNextResetAsync(LeaderboardScope scope)
+        {
+            if (NextResetLookup == null || !_resetLookupRunning.Add(scope)) return;
+            try
+            {
+                DateTime? next = await NextResetLookup(scope);
+                if (this == null || next == null) return;
+                _nextResetUtc[scope] = next.Value;
+                if (scope == LeaderboardScope.Weekly)
+                {
+                    PlayerPrefs.SetString(WeeklyResetPrefsKey, next.Value.Ticks.ToString());
+                    PlayerPrefs.Save();
+                }
+                if (IsOpen) RefreshResetNote();
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[LeaderboardManager] Next reset lookup failed: " + e.Message);
+            }
+            finally
+            {
+                // One more try is allowed after a while, not on every tick.
+                await Task.Delay(TimeSpan.FromSeconds(30));
+                _resetLookupRunning.Remove(scope);
+            }
+        }
+
+        /// <summary>The note sits in the gap between the title and "Your position", as a sibling of the title.</summary>
+        void EnsureResetNote()
+        {
+            if (_resetNote != null || _leaderboardTitleText == null) return;
+            var title = _leaderboardTitleText.rectTransform;
+            var go = new GameObject("ResetNote", typeof(RectTransform));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(title.parent, false);
+            rt.SetSiblingIndex(title.GetSiblingIndex() + 1);
+            rt.anchorMin = title.anchorMin;
+            rt.anchorMax = title.anchorMax;
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = title.anchoredPosition + new Vector2(0f, -ResetNoteGap);
+            rt.sizeDelta = new Vector2(title.sizeDelta.x, ResetNoteHeight);
+
+            _resetNote = go.AddComponent<TextMeshProUGUI>();
+            _resetNote.font = _leaderboardTitleText.font;
+            _resetNote.fontSize = ResetNoteFontSize;
+            _resetNote.color = UiSkin.TextMuted;
+            _resetNote.alignment = TextAlignmentOptions.Top;
+            _resetNote.textWrappingMode = TextWrappingModes.NoWrap;
+            _resetNote.raycastTarget = false;
         }
 
         // --- REFRESH LOGIC ---
@@ -341,6 +453,7 @@ namespace StackSurge.Meta
             var row = Instantiate(_rowPrefab, _leaderboardRowContainer, false);
             UiSkin.Apply(row.transform);
             row.Setup(entry, _goldMedal, _silverMedal, _bronzeMedal, index, _onAddFriend, relation, animate);
+            row.SetProfileAction(FriendTapped);
             if (!string.IsNullOrEmpty(entry.PlayerId) && _requestsOff.Contains(entry.PlayerId))
                 row.SetTargetDisallowsRequests();
             _rows.Add(row);
@@ -762,6 +875,8 @@ namespace StackSurge.Meta
                 _globalFilterButton.interactable = _activeFilter != LeaderboardFilterMode.Global;
             if (_friendsFilterButton != null)
                 _friendsFilterButton.interactable = _activeFilter != LeaderboardFilterMode.FriendsOnly;
+
+            RefreshResetNote();
         }
     }
 }

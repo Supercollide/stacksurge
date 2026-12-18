@@ -52,6 +52,8 @@ namespace StackSurge.UI
         private int _refreshGeneration = 0;
         private GameObject _cachedScrollViewObj;
         private bool _frozeClockOnOpen; // true only if WE paused the game when opening
+        private FriendProfileUI _profile;
+        private readonly Dictionary<string, string> _badges = new Dictionary<string, string>(); // player ID → badge their row shows
 
         private void Awake()
         {
@@ -217,6 +219,16 @@ namespace StackSurge.UI
             if (_friendsRoot != null) UiSkin.Apply(_friendsRoot.transform);
         }
 
+        /// <summary>Tapping a friend opens their profile here. Without one, friend rows aren't tappable.</summary>
+        public void SetProfileView(FriendProfileUI profile) => _profile = profile;
+
+        private void OpenProfile(FriendData friend)
+        {
+            if (_profile == null || string.IsNullOrEmpty(friend.PlayerId)) return;
+            _badges.TryGetValue(friend.PlayerId, out string badge);
+            _profile.Show(friend.PlayerId, friend.PlayerName, badge ?? "");
+        }
+
         // The Add Friend tab was built with 12–15pt text in 36–48 tall controls. These sizes match the row
         // buttons and tabs above it; the section is 450 tall, so the taller stack still fits with room to spare.
         const float AddFriendFieldHeight = 72f;
@@ -344,6 +356,7 @@ namespace StackSurge.UI
 
         public void ClosePanel()
         {
+            if (_profile != null) _profile.Hide(); // a run starting, or a push routing elsewhere, closes both
             if (_friendsRoot == null || !_friendsRoot.activeSelf) return;
 
             // Restore the clock only if we were the ones who stopped it.
@@ -471,11 +484,13 @@ namespace StackSurge.UI
                 FriendsRowView row = Instantiate(_rowPrefab, _friendsRowContainer);
                 UiSkin.Apply(row.transform);
 
+                FriendData friend = friends[i];
                 row.SetupFriend(
-                    friends[i],
+                    friend,
                     onRemove: async (relId) => await RemoveFriendAsync(relId),
                     onBlock: async (playerId) => await BlockUserAsync(playerId),
-                    delayIndex: i
+                    delayIndex: i,
+                    onOpen: _profile != null ? () => OpenProfile(friend) : (Action)null
                 );
                 row.ReserveEmblem();
                 shown.Add((row, friends[i].PlayerId));
@@ -506,6 +521,7 @@ namespace StackSurge.UI
                 if (row == null) continue;
                 string badge = prefs != null && !string.IsNullOrEmpty(id) && prefs.TryGetValue(id, out var p) && p != null ? p.ShownBadge() : "";
                 row.SetEmblem(badge, id);
+                if (!string.IsNullOrEmpty(id)) _badges[id] = badge;
             }
         }
 

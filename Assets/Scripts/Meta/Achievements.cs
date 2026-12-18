@@ -137,7 +137,7 @@ namespace StackSurge.Meta
                 // The streak last went up on the last day played, which the save does keep.
                 p.BestStreak = _save.Streak;
                 if (DateTime.TryParseExact(_save.LastPlayDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
-                    p.BestStreakTicks = DateTime.SpecifyKind(day.AddHours(12), DateTimeKind.Local).ToUniversalTime().Ticks;
+                    p.BestStreakTicks = LocalClock.ToUtc(day.AddHours(12)).Ticks;
             }
             p.Runs = Mathf.Max(p.Runs, LocalProgress.RecordedRunCount(_save));
             LocalProgress.Save(_save);
@@ -174,6 +174,16 @@ namespace StackSurge.Meta
             int score = Mathf.Max(run.Score, _save.AllTimeHigh);
             if (score > p.BestScore) { p.BestScore = score; p.BestScoreTicks = now; }
             if (_save.Streak > p.BestStreak) { p.BestStreak = _save.Streak; p.BestStreakTicks = now; }
+            return Commit();
+        }
+
+        /// <summary>The streak changed outside a run (the cloud copy carried it on): the Longest streak record follows.</summary>
+        public List<(AchievementDef def, int tier)> NoteStreak()
+        {
+            var p = Progress;
+            if (_save.Streak <= p.BestStreak) return new List<(AchievementDef def, int tier)>();
+            p.BestStreak = _save.Streak;
+            p.BestStreakTicks = DateTime.UtcNow.Ticks;
             return Commit();
         }
 

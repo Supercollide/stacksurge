@@ -268,8 +268,12 @@ namespace StackSurge.UI
                 var btn = replayBtnGo.AddComponent<Button>();
                 btn.onClick.AddListener(() =>
                 {
-                    ToggleHelp();
-                    OnReplayTutorialTriggered?.Invoke();
+                    // Replaying the tutorial ends a game in progress without it counting, so it asks first.
+                    ConfirmEndRun(() =>
+                    {
+                        ToggleHelp();
+                        OnReplayTutorialTriggered?.Invoke();
+                    });
                 });
 
                 var txtGo = new GameObject("Text");
@@ -893,17 +897,31 @@ namespace StackSurge.UI
                 return;
             }
 
-            // Only a finished run (game over) counts toward the streak, "play N runs" and Runs played.
+            ConfirmEndRun(() =>
+            {
+                ResumeGame();
+                OnQuitRunConfirmed?.Invoke();
+            });
+        }
+
+        /// <summary>
+        /// Asks before a game in progress is ended early, because it then counts for nothing: no score, no streak.
+        /// With no game in progress it goes straight on.
+        /// </summary>
+        void ConfirmEndRun(Action onConfirm)
+        {
+            int score = GetActiveRunScore != null ? GetActiveRunScore() : -1;
+            if (score < 0)
+            {
+                onConfirm?.Invoke();
+                return;
+            }
             ShowConfirmDialog(
                 "End this run?",
-                $"Your score of {FormatScore(score)} will be saved. Only finished runs count toward your streak and run totals.",
+                "Your score will not be saved.",
                 "END RUN",
                 "CANCEL",
-                onConfirm: () =>
-                {
-                    ResumeGame();
-                    OnQuitRunConfirmed?.Invoke();
-                });
+                onConfirm);
         }
 
         /// <param name="lastKind">Kind currently shown in this slot (-1 = nothing yet); only redraws on change.</param>
@@ -1035,6 +1053,15 @@ namespace StackSurge.UI
             }
         }
 
+        /// <summary>The menu was open when the streak ran out: the save catches up and the card shows it.</summary>
+        void OnStreakDeadlinePassed()
+        {
+            var save = _getSaveData?.Invoke();
+            if (save == null) return;
+            if (LocalProgress.NormalizeDailyState(save)) LocalProgress.Save(save);
+            RefreshMainMenuStats();
+        }
+
         public void RefreshMainMenuStats()
         {
             if (_getSaveData == null) return;
@@ -1049,6 +1076,8 @@ namespace StackSurge.UI
 
             if (_mainMenuStreakText != null)
                 _mainMenuStreakText.text = $"{save.Streak} {(save.Streak == 1 ? "Day" : "Days")}";
+            if (_profileCard != null)
+                _profileCard.SetStreakDeadline(LocalProgress.StreakEndsUtc(save), OnStreakDeadlinePassed);
 
             /*
             if (_mainMenuNameInput != null)

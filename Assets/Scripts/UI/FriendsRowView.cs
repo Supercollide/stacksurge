@@ -76,12 +76,15 @@ namespace StackSurge.UI
 
 
 
+        /// <param name="onOpen">Called when the row itself (not one of its buttons) is tapped: opens the friend's profile.</param>
         public void SetupFriend(
             FriendData friend,
             Action<string> onRemove,
             Action<string> onBlock,
-            int delayIndex = 0)
+            int delayIndex = 0,
+            Action onOpen = null)
         {
+            SetOpenAction(onOpen);
             if (_nameText != null) _nameText.text = friend.PlayerName;
             if (_activityText != null) _activityText.text = friend.Activity;
 
@@ -137,6 +140,7 @@ namespace StackSurge.UI
             Action<string> onBlock,
             int delayIndex = 0)
         {
+            SetOpenAction(null);
             if (_nameText != null) _nameText.text = request.PlayerName;
             if (_activityText != null) _activityText.text = request.IsIncoming ? "Incoming Request" : "Outgoing Request";
 
@@ -193,6 +197,7 @@ namespace StackSurge.UI
             Action<string> onUnblock,
             int delayIndex = 0)
         {
+            SetOpenAction(null);
             if (_nameText != null) _nameText.text = blocked.PlayerName;
             if (_activityText != null) _activityText.text = "Blocked";
 
@@ -251,6 +256,34 @@ namespace StackSurge.UI
             element.minWidth = element.preferredWidth = EmblemSize;
             element.minHeight = element.preferredHeight = EmblemSize;
             element.flexibleWidth = 0;
+        }
+
+        private Button _openButton;
+
+        /// <summary>Makes the whole row a button (null: not tappable). The row's own buttons keep their actions, and a
+        /// drag still scrolls the list.</summary>
+        private void SetOpenAction(Action onOpen)
+        {
+            if (_openButton == null)
+            {
+                if (onOpen == null) return;
+                _openButton = gameObject.AddComponent<Button>();
+                _openButton.targetGraphic = _backgroundImage;
+                _openButton.navigation = new Navigation { mode = Navigation.Mode.None };
+                // Darkens only while pressed: no hover on a phone, and no tint left behind on the row last tapped.
+                var colors = _openButton.colors;
+                colors.highlightedColor = colors.selectedColor = colors.disabledColor = colors.normalColor;
+                colors.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+                _openButton.colors = colors;
+            }
+            _openButton.onClick.RemoveAllListeners();
+            _openButton.interactable = onOpen != null;
+            if (onOpen == null) return;
+            _openButton.onClick.AddListener(() =>
+            {
+                SfxPlayer.Play(Sfx.UiTap);
+                onOpen();
+            });
         }
 
         private static void SetButtonText(Button btn, string label)

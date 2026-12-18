@@ -1,10 +1,38 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using UnityEngine;
 
 namespace StackSurge.Meta
 {
+    /// <summary>A local day on which the player finished at least one game (see <see cref="SaveData.PlayLog"/>).</summary>
+    [Serializable]
+    public class PlayDay
+    {
+        public string Day = "";      // the phone's local day, yyyy-MM-dd
+        public int Games;            // games finished that day
+        public int Best;             // the best score among them
+        public string FirstUtc = ""; // when the first and the last of them ended, in UTC
+        public string LastUtc = "";
+        public int OffsetMin;        // the phone's offset from UTC at the last one, in minutes
+        public int UnityOffsetMin;   // what Unity took it to be; differs only where Unity gets the phone's local time wrong
+        public int Streak;           // the streak after the last one
+    }
+
+    /// <summary>A streak that ran out (see <see cref="SaveData.StreakEnds"/>).</summary>
+    [Serializable]
+    public class StreakEnd
+    {
+        public string SeenUtc = "";     // when the game noticed, in UTC
+        public string SeenDay = "";     // the phone's local day at that moment
+        public string LastPlayDay = ""; // the local day of the last finished game before it
+        public int Was;                 // how long the streak was
+        public int OffsetMin;
+        public int UnityOffsetMin;
+    }
+
     [Serializable]
     public class SaveData
     {
@@ -66,10 +94,16 @@ namespace StackSurge.Meta
 
         // ── Streak & Reminder State ────────────────────────────────────
         /// <summary>
-        /// How LastPlayDate is interpreted: 0 = legacy UTC date (old saves), 1 = the player's local date.
-        /// Converted to 1 on the first streak normalize/update (see LocalProgress.MigrateLegacyStreakDay).
+        /// How LastPlayDate is interpreted: 0 = legacy UTC date (old saves), 1 = the local date as Unity reported it,
+        /// 2 = the local date on the phone's own clock (<see cref="LocalClock"/>). Moved up to 2 on the first streak
+        /// normalize/update (see LocalProgress.MigrateStreakDay).
         /// </summary>
         public int StreakDayMode;
+        /// <summary>One entry per local day with a finished game, oldest first, the last 60 such days. Backed up with
+        /// the streak (see StreakBackup), so a player's days can be checked when they say a streak ended wrongly.</summary>
+        public List<PlayDay> PlayLog = new List<PlayDay>();
+        /// <summary>The last few times a streak ran out, oldest first.</summary>
+        public List<StreakEnd> StreakEnds = new List<StreakEnd>();
         /// <summary>Completed runs per local hour of day (24 buckets). The busiest hour times the reminders.</summary>
         public int[] PlayHourHistogram = new int[24];
 
@@ -101,30 +135,46 @@ namespace StackSurge.Meta
 
         static string Path => System.IO.Path.Combine(Application.persistentDataPath, FileName);
 
+        static string BackupPath => Path + ".bak";
+        static string TempPath => Path + ".tmp";
+
+        /// <summary>
+        /// Reads the save. If the file can't be read (cut short by a kill or power loss on a version that wrote it in
+        /// place, or damaged), the backup copy from the save before it is used instead of starting from nothing.
+        /// </summary>
         public static SaveData Load()
+        {
+            SaveData d = TryRead(Path);
+            if (d == null && (d = TryRead(BackupPath)) != null)
+            {
+                Debug.LogWarning("[LocalProgress] The save file couldn't be read; continuing from the backup copy.");
+                // The unreadable file goes first, so the save below can't move it over the good backup.
+                try { if (File.Exists(Path)) File.Delete(Path); }
+                catch (Exception e) { Debug.LogWarning("[LocalProgress] Removing the unreadable save failed: " + e.Message); }
+                NormalizeDailyState(d);
+                Save(d);
+                return d;
+            }
+            if (d == null) return new SaveData();
+
+            // Persist a one-time streak migration right away so a crash cannot replay it differently.
+            if (NormalizeDailyState(d)) Save(d);
+            return d;
+        }
+
+        static SaveData TryRead(string path)
         {
             try
             {
-                if (File.Exists(Path))
-                {
-                    var json = File.ReadAllText(Path);
-                    var d = JsonUtility.FromJson<SaveData>(json);
-                    if (d != null)
-                    {
-                        // Persist a one-time streak migration right away so a crash cannot replay it differently.
-                        if (NormalizeDailyState(d)) Save(d);
-                        return d;
-                    }
-
-                    return new SaveData();
-                }
+                if (!File.Exists(path)) return null;
+                string json = File.ReadAllText(path);
+                return string.IsNullOrWhiteSpace(json) ? null : JsonUtility.FromJson<SaveData>(json);
             }
             catch (Exception e)
             {
-                Debug.LogWarning("Load failed: " + e.Message);
+                Debug.LogWarning($"[LocalProgress] Reading {System.IO.Path.GetFileName(path)} failed: {e.Message}");
+                return null;
             }
-
-            return new SaveData();
         }
 
         /// <summary>
@@ -143,14 +193,43 @@ namespace StackSurge.Meta
                 data.DailyBest = 0;
 
             EnsurePlayHourHistogram(data);
-            return NormalizeStreak(data, DateTime.Now.Date);
+            EnsureLogs(data);
+            return NormalizeStreak(data, LocalClock.Today);
         }
 
+        /// <summary>
+        /// Writes the save beside the old one and swaps it in whole, so a kill or power cut mid-write leaves the last
+        /// good file in place. The file it replaces stays as the backup copy that <see cref="Load"/> falls back to.
+        /// </summary>
         public static void Save(SaveData data)
         {
             try
             {
-                File.WriteAllText(Path, JsonUtility.ToJson(data, true));
+                byte[] bytes = new UTF8Encoding(false).GetBytes(JsonUtility.ToJson(data, true));
+                using (var stream = new FileStream(TempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true); // on disk before the swap
+                }
+
+                if (File.Exists(Path))
+                {
+                    try
+                    {
+                        File.Replace(TempPath, Path, BackupPath); // old save -> backup, new file -> save
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        Debug.LogWarning("[LocalProgress] Swapping the save in failed, copying instead: " + e.Message);
+                    }
+                    if (File.Exists(Path))
+                    {
+                        File.Copy(Path, BackupPath, true);
+                        File.Delete(Path);
+                    }
+                }
+                File.Move(TempPath, Path);
             }
             catch (Exception e)
             {
@@ -158,14 +237,13 @@ namespace StackSurge.Meta
             }
         }
 
-        /// <summary>Saves a run's score. Only a completed game (game over, not a run ended from the pause menu) passes
-        /// countsForStreak, so only that keeps the daily streak going and sets LastPlayDate, which the streak reminder
-        /// and the Days played count go by.</summary>
-        public static void RegisterRunEnd(int score, SaveData data, bool countsForStreak)
+        /// <summary>Saves a finished game (game over): its score, the streak and the play log. A game ended from the
+        /// pause menu never gets here, so it leaves no trace in any of them.</summary>
+        public static void RegisterRunEnd(int score, SaveData data)
         {
             // The daily leaderboard best stays on UTC days (matches the server board); the streak uses local days.
-            var today = DateTime.UtcNow.Date;
-            string todayStr = today.ToString("yyyy-MM-dd");
+            DateTime nowUtc = DateTime.UtcNow;
+            string todayStr = nowUtc.Date.ToString("yyyy-MM-dd");
 
             if (score > data.AllTimeHigh) data.AllTimeHigh = score;
 
@@ -179,14 +257,16 @@ namespace StackSurge.Meta
                 data.DailyBest = score;
             }
 
-            if (countsForStreak) UpdateStreak(data, DateTime.Now.Date);
+            DateTime todayLocal = LocalClock.FromUtc(nowUtc).Date;
+            UpdateStreak(data, todayLocal);
+            LogFinishedGame(data, score, nowUtc, todayLocal);
             Save(data);
         }
 
         // ── Streak (local days) ─────────────────────────────────────────
         static void UpdateStreak(SaveData data, DateTime todayLocal)
         {
-            MigrateLegacyStreakDay(data, todayLocal);
+            MigrateStreakDay(data, todayLocal);
             string todayStr = FormatDay(todayLocal);
 
             if (!TryParseDay(data.LastPlayDate, out var lastDay))
@@ -206,7 +286,10 @@ namespace StackSurge.Meta
             if (lastDay == todayLocal.AddDays(-1) && data.Streak > 0)
                 data.Streak++;
             else if (lastDay < todayLocal)
+            {
+                if (data.Streak > 0) LogStreakEnd(data, todayLocal); // normally NormalizeStreak has noted it already
                 data.Streak = 1;
+            }
             else if (data.Streak <= 0)
                 data.Streak = 1; // last play is "in the future" (clock or time zone moved back): keep the streak
 
@@ -216,10 +299,11 @@ namespace StackSurge.Meta
         /// <summary>Zeroes a streak whose last local play day is before yesterday. Returns true if anything changed.</summary>
         static bool NormalizeStreak(SaveData data, DateTime todayLocal)
         {
-            bool changed = MigrateLegacyStreakDay(data, todayLocal);
+            bool changed = MigrateStreakDay(data, todayLocal);
 
             if (data.Streak > 0 && TryParseDay(data.LastPlayDate, out var lastDay) && lastDay < todayLocal.AddDays(-1))
             {
+                LogStreakEnd(data, todayLocal);
                 data.Streak = 0; // LastPlayDate is kept; the next run restarts the streak at 1
                 changed = true;
             }
@@ -227,24 +311,27 @@ namespace StackSurge.Meta
         }
 
         /// <summary>
-        /// Old saves stored LastPlayDate as a UTC date. That can be a day off from the player's local date in
-        /// either direction, so the first time we see a legacy save we are lenient exactly once: a last play up to
-        /// 2 local days ago still counts as alive (re-anchored to yesterday), and a date ahead of today is treated
-        /// as today. From then on LastPlayDate is a local date (StreakDayMode = 1).
+        /// LastPlayDate has been counted on three clocks. Old saves stored a UTC date. Later ones stored the local
+        /// date as Unity reported it, which on a phone where Unity can't read the time zone is a UTC date as well.
+        /// Now it is the local date on the phone's own clock. A date from another clock can be a day off in either
+        /// direction, so the first time such a save is seen we are lenient exactly once: a last play up to 2 local
+        /// days ago still counts as alive (re-anchored to yesterday), and a date ahead of today is treated as today.
+        /// A save whose days already matched the phone's clock is only marked as moved over.
         /// </summary>
-        static bool MigrateLegacyStreakDay(SaveData data, DateTime todayLocal)
+        static bool MigrateStreakDay(SaveData data, DateTime todayLocal)
         {
-            if (data.StreakDayMode == StreakDayModeLocal) return false;
-            data.StreakDayMode = StreakDayModeLocal;
+            if (data.StreakDayMode == StreakDayModeDeviceClock) return false;
+            bool otherClock = data.StreakDayMode == StreakDayModeLegacyUtc || LocalClock.UnityDisagrees;
+            data.StreakDayMode = StreakDayModeDeviceClock;
 
-            if (data.Streak > 0 && TryParseDay(data.LastPlayDate, out var lastDay))
+            if (otherClock && data.Streak > 0 && TryParseDay(data.LastPlayDate, out var lastDay))
             {
                 int gapDays = (int)(todayLocal - lastDay).TotalDays;
                 if (gapDays < 0)
                     data.LastPlayDate = FormatDay(todayLocal);
                 else if (gapDays == 2)
                     data.LastPlayDate = FormatDay(todayLocal.AddDays(-1));
-                else if (gapDays == 0 && TimeZoneInfo.Local.GetUtcOffset(DateTime.Now) < TimeSpan.Zero)
+                else if (gapDays == 0 && LocalClock.Offset < TimeSpan.Zero)
                     // West of UTC an evening run is stored under the next UTC day, so "today" may really be
                     // yesterday's local play. Re-anchor to yesterday so today's run still advances the streak
                     // (lenient: a morning player may gain one day once, nobody loses one).
@@ -254,7 +341,84 @@ namespace StackSurge.Meta
         }
 
         public const int StreakDayModeLegacyUtc = 0;
-        public const int StreakDayModeLocal = 1;
+        public const int StreakDayModeLocal = 1;       // local days as Unity reported them
+        public const int StreakDayModeDeviceClock = 2; // local days on the phone's own clock
+
+        // ── Play log ────────────────────────────────────────────────────
+        public const int PlayLogDays = 60;
+        public const int StreakEndsKept = 10;
+
+        /// <summary>Old saves have neither list (JsonUtility leaves them null).</summary>
+        public static void EnsureLogs(SaveData data)
+        {
+            if (data == null) return;
+            if (data.PlayLog == null) data.PlayLog = new List<PlayDay>();
+            if (data.StreakEnds == null) data.StreakEnds = new List<StreakEnd>();
+        }
+
+        /// <summary>UTC time as text ("2026-12-18T23:41:05Z"), readable in the Cloud Save dashboard and sortable.</summary>
+        public static string Stamp(DateTime utc) => utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+        static void LogFinishedGame(SaveData data, int score, DateTime nowUtc, DateTime todayLocal)
+        {
+            EnsureLogs(data);
+            string day = FormatDay(todayLocal);
+            PlayDay entry = data.PlayLog.Find(d => d != null && d.Day == day);
+            if (entry == null)
+            {
+                entry = new PlayDay { Day = day, FirstUtc = Stamp(nowUtc) };
+                data.PlayLog.Add(entry);
+                TrimPlayLog(data.PlayLog);
+            }
+            entry.Games++;
+            entry.Best = Math.Max(entry.Best, score);
+            entry.LastUtc = Stamp(nowUtc);
+            entry.OffsetMin = (int)Math.Round(LocalClock.OffsetAt(nowUtc).TotalMinutes);
+            entry.UnityOffsetMin = (int)Math.Round(LocalClock.UnityOffsetAt(nowUtc).TotalMinutes);
+            entry.Streak = data.Streak;
+        }
+
+        /// <summary>Oldest day first, and no more than <see cref="PlayLogDays"/> of them.</summary>
+        public static void TrimPlayLog(List<PlayDay> log)
+        {
+            log.RemoveAll(d => d == null || string.IsNullOrEmpty(d.Day));
+            log.Sort((a, b) => string.CompareOrdinal(a.Day, b.Day));
+            if (log.Count > PlayLogDays) log.RemoveRange(0, log.Count - PlayLogDays);
+        }
+
+        static void LogStreakEnd(SaveData data, DateTime todayLocal)
+        {
+            EnsureLogs(data);
+            DateTime nowUtc = DateTime.UtcNow;
+            data.StreakEnds.Add(new StreakEnd
+            {
+                SeenUtc = Stamp(nowUtc),
+                SeenDay = FormatDay(todayLocal),
+                LastPlayDay = data.LastPlayDate ?? "",
+                Was = data.Streak,
+                OffsetMin = (int)Math.Round(LocalClock.OffsetAt(nowUtc).TotalMinutes),
+                UnityOffsetMin = (int)Math.Round(LocalClock.UnityOffsetAt(nowUtc).TotalMinutes),
+            });
+            TrimStreakEnds(data.StreakEnds);
+        }
+
+        public static void TrimStreakEnds(List<StreakEnd> ends)
+        {
+            ends.RemoveAll(e => e == null);
+            ends.Sort((a, b) => string.CompareOrdinal(a.SeenUtc, b.SeenUtc));
+            if (ends.Count > StreakEndsKept) ends.RemoveRange(0, ends.Count - StreakEndsKept);
+        }
+
+        /// <summary>
+        /// When the streak runs out if no game is finished before then: the end of the local day after the last
+        /// completed run, as a UTC time, so another phone in any time zone can tell whether it is still alive.
+        /// Null when there is no streak.
+        /// </summary>
+        public static DateTime? StreakEndsUtc(SaveData data)
+        {
+            if (data == null || data.Streak <= 0 || !TryParseDay(data.LastPlayDate, out var lastDay)) return null;
+            return LocalClock.ToUtc(lastDay.AddDays(2));
+        }
 
         /// <summary>Local calendar day of the last completed run, if known.</summary>
         public static bool TryGetLastPlayDay(SaveData data, out DateTime lastPlayLocal)
@@ -263,9 +427,9 @@ namespace StackSurge.Meta
             return data != null && TryParseDay(data.LastPlayDate, out lastPlayLocal);
         }
 
-        static string FormatDay(DateTime day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        public static string FormatDay(DateTime day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-        static bool TryParseDay(string value, out DateTime day)
+        public static bool TryParseDay(string value, out DateTime day)
         {
             day = default;
             if (string.IsNullOrWhiteSpace(value)) return false;
@@ -339,7 +503,7 @@ namespace StackSurge.Meta
         public static bool TryGrant(SaveData data, ChallengeProvider provider)
         {
             if (data == null || provider == null || data.Streak <= 0 || data.Streak % Days != 0) return false;
-            string today = DateTime.Now.ToString("yyyy-MM-dd");
+            string today = LocalProgress.FormatDay(LocalClock.Today);
             if (data.StreakRewardDate == today) return false;
             data.StreakRewardDate = today;
             provider.AddBonusPoints(PointsForWeek(data.Streak / Days)); // also saves

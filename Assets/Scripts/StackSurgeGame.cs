@@ -213,10 +213,19 @@ namespace StackSurge
 
             _leaderboardService = new LeaderboardService(_provider, _save, _friendsService);
             RegisterLeaderboardCallbacks();
+
+            // A friend's profile opens from the friends list and from friends' rows on the leaderboard.
+            _friendProfileUI = new GameObject("[FriendProfileUI]").AddComponent<FriendProfileUI>();
+            _friendProfileUI.Initialize(_view.UiFont, _friendsService, _leaderboardService);
+            if (_friendsManagerUI != null) _friendsManagerUI.SetProfileView(_friendProfileUI);
             if (_leaderboardManager != null)
             {
                 _leaderboardManager.OwnBadge = () => AchievementCatalog.PublicBadge(_save.Achievements);
                 _leaderboardManager.BadgeTapped = ShowBadgeInfo;
+                _leaderboardManager.FriendTapped = (playerId, name, badge) => _friendProfileUI.Show(playerId, name, badge);
+                _leaderboardManager.NextResetLookup = scope => _leaderboardService != null
+                    ? _leaderboardService.GetNextResetUtcAsync(scope)
+                    : Task.FromResult<DateTime?>(null);
             }
             if (_leaderboardManager != null) _leaderboardManager.Prefetch(); // the first open already has its list
             _ = CatchUpAllTimeHighAsync();
@@ -260,6 +269,7 @@ namespace StackSurge
 
         // ── Google Play Games: the switch-player dialog ───────────────────────
         SwitchPlayerUI _switchPlayerUI;
+        FriendProfileUI _friendProfileUI;
         bool _switchOfferPending;      // the Play Games account belongs to another player; ask when the menu is free
         bool _switchOfferedThisLaunch; // found by itself, the dialog opens once per launch at most
 
@@ -349,7 +359,7 @@ namespace StackSurge
         /// <summary>
         /// This phone now plays as the Play Games account's player. Its name comes to the menu, friends start for it,
         /// and this phone's progress merges in: badges (the larger numbers win), the best score on the all-time board,
-        /// and today's challenge progress.
+        /// today's challenge progress and the streak.
         /// </summary>
         async void OnPlayerSwitched()
         {
@@ -363,6 +373,7 @@ namespace StackSurge
                 await CatchUpAllTimeHighAsync(); // the other player's best may be higher than this phone's
                 await _provider.SaveAsync();
                 if (_achievements != null) await _achievements.SyncAsync();
+                await SyncStreakAsync();
                 if (_leaderboardManager != null) _leaderboardManager.Prefetch();
                 _view.RefreshMainMenuStats();
             }
@@ -406,6 +417,7 @@ namespace StackSurge
         void SetUpAchievements()
         {
             _achievements = new AchievementService(_save, _provider);
+            _streakBackup = new StreakBackup(_save, _provider);
             _achievements.PublicBadgeChanged += OnPublicBadgeChanged;
             AchievementCatalog.Changed += OnAchievementListChanged;
             _provider.AllChallengesDone += day => AnnounceBadges(_achievements.RecordAllChallengesDone(day));
@@ -422,6 +434,27 @@ namespace StackSurge
             // Best score and streak from before achievements existed can already earn badges; the toast waits for the menu.
             AnnounceBadges(_achievements.CheckNewTiers());
             _ = SyncAchievementsAsync();
+            _ = SyncStreakAsync();
+        }
+
+        StreakBackup _streakBackup;
+
+        /// <summary>
+        /// Folds the cloud copy of the streak into this phone's and backs this phone's up. This is where a streak
+        /// comes back after a reinstall, on a new phone, or when the save file was lost.
+        /// </summary>
+        async Task SyncStreakAsync()
+        {
+            if (_streakBackup == null) return;
+            bool changed = await _streakBackup.SyncAsync();
+            if (this == null || !changed) return;
+            if (_achievements != null)
+            {
+                AnnounceBadges(_achievements.NoteStreak()); // Longest streak follows a streak the cloud carried on
+                _ = _achievements.SaveAsync();
+            }
+            if (_friendsService != null) _ = _friendsService.PublishStreaksIfChangedAsync();
+            if (_view != null) _view.RefreshMainMenuStats();
         }
 
         /// <summary>Remote Config brought a different achievements list: lowered goals may already be met.</summary>
@@ -641,6 +674,7 @@ namespace StackSurge
             AnalyticsConsent.Apply(_save); // only when the player agreed; a no-op otherwise
             _ = RestorePlayerNameAsync(force: false); // a reconnect can sign in with Play Games on a new install
             _ = LoadAutoPlayerNameAsync();
+            _ = SyncStreakAsync(); // a streak kept in the cloud comes back once signed in
             NotificationService.Instance?.BindSignedInPlayer();
             _view.RefreshMainMenuStats(); // the player ID is known now, which picks their block when no badge is on show
             if (_leaderboardManager != null)
@@ -814,6 +848,7 @@ namespace StackSurge
             if (_notificationSettingsUI != null && _notificationSettingsUI.IsOpen) { _notificationSettingsUI.Hide(); return; }
             if (_achievementsUI != null && _achievementsUI.IsOpen) { _achievementsUI.Back(); return; }
             if (_view.IsConfirmDialogOpen) { _view.HideConfirmDialog(); return; }
+            if (_friendProfileUI != null && _friendProfileUI.IsOpen) { _friendProfileUI.Hide(); return; } // over the friends list or the leaderboard
             if (_friendsManagerUI != null && _friendsManagerUI.IsOpen) { _friendsManagerUI.ClosePanel(); return; }
             if (_leaderboardManager != null && _leaderboardManager.IsOpen) { _leaderboardManager.HideLeaderboard(); return; }
             if (_view.IsChallengesOpen) { _view.ToggleChallenges(); return; }
@@ -838,6 +873,7 @@ namespace StackSurge
             if (_provider != null)
             {
                 int bonus = _provider.ConsumePendingRewards();
+                _runStartBonus = bonus; // handed back if this game is ended from the pause menu
                 if (bonus > 0)
                 {
                     _score.AddDirectPoints(bonus);
@@ -1195,7 +1231,7 @@ namespace StackSurge
 
         void EndRun()
         {
-            bool isNewBest = RecordRun(completed: true);
+            bool isNewBest = RecordRun();
             SfxPlayer.Play(isNewBest ? Sfx.NewBest : Sfx.GameOver);
             _view.ShowGameOver(new GameOverData
             {
@@ -1230,22 +1266,21 @@ namespace StackSurge
         }
 
         /// <summary>
-        /// Saves the finished run: challenges, best scores, streak, cloud save and leaderboard submission.
-        /// Shared by game over and by ending a run from the pause menu. Only a completed game (game over) counts as a
-        /// run: toward the daily streak and its reward, Days played, Runs played and the "play N runs" challenge. A run
-        /// ended early still counts its score, clears, time and the rest.
+        /// Saves a finished game (game over): challenges, best scores, streak, records, cloud saves and the leaderboards.
+        /// A game ended from the pause menu doesn't come here: see <see cref="DiscardRun"/>.
         /// Returns true for a new all-time best.
         /// </summary>
-        bool RecordRun(bool completed)
+        bool RecordRun()
         {
             _playing = false;
             ClearTapBuffer();
+            _runStartBonus = 0;
             var run = CurrentRunStats();
-            run.Completed = completed;
+            run.Completed = true;
             _challenges.TickRun(run, runEnded: true);
             int previousBest = _save.AllTimeHigh; // capture before RegisterRunEnd updates it
-            LocalProgress.RegisterRunEnd(_score.TotalScore, _save, countsForStreak: completed);
-            _streakRewardThisRun = completed && StreakReward.TryGrant(_save, _provider);
+            LocalProgress.RegisterRunEnd(_score.TotalScore, _save);
+            _streakRewardThisRun = StreakReward.TryGrant(_save, _provider);
             if (_achievements != null)
             {
                 AnnounceBadges(_achievements.RecordRun(run));
@@ -1253,6 +1288,8 @@ namespace StackSurge
             }
             NotificationService.Instance?.RecordRunCompleted(); // learns the usual play hour for reminder timing
             GameplayAnalytics.RunEnded(run, _save.Streak);
+            if (_friendsService != null) _ = _friendsService.PublishStreaksIfChangedAsync(); // friends see the streak on this player's profile
+            _ = SyncStreakAsync(); // reads the cloud copy before uploading, so a streak corrected in the dashboard isn't overwritten
 
             if (_provider != null)
             {
@@ -1265,6 +1302,29 @@ namespace StackSurge
             return _score.TotalScore > previousBest;
         }
 
+        int _runStartBonus; // reward points this game started with
+
+        /// <summary>
+        /// Ends a game without it counting, for Pause → Main Menu and Help → Replay Tutorial: no score on this phone or
+        /// on any leaderboard, no streak, no records or lifetime totals. The reward points it started with go back to
+        /// start the next game. Challenge progress stays where it is: it is recorded while playing, and a challenge
+        /// finished mid-game has already been announced and paid.
+        /// </summary>
+        void DiscardRun()
+        {
+            _playing = false;
+            ClearTapBuffer();
+            var run = CurrentRunStats();
+            run.Completed = false;
+            GameplayAnalytics.RunEnded(run, _save.Streak);
+            if (_provider != null)
+            {
+                _provider.AddBonusPoints(_runStartBonus); // also saves
+                _ = _provider.SaveAsync();
+            }
+            _runStartBonus = 0;
+        }
+
         /// <summary>Submits the run, then reloads the leaderboard in the background so it opens with this score in it.</summary>
         async Task SubmitScoreAsync(int score, int previousBest)
         {
@@ -1275,26 +1335,26 @@ namespace StackSurge
             if (this != null && _view != null) _view.SetGameOverRank(rank);
         }
 
-        /// <summary>Pause → Main Menu (after the confirm dialog): the run is saved like a game over, but doesn't count toward the streak.</summary>
+        /// <summary>Pause → Main Menu (after the confirm dialog): the game ends without counting for anything.</summary>
         void QuitRunToMainMenu()
         {
             if (_playing && !_inTutorial)
             {
                 StopAllCoroutines(); // an in-flight clear/rise sequence must not end the run a second time
                 _resolvingMatches = false;
-                RecordRun(completed: false);
+                DiscardRun();
             }
             GoToMainMenuFromGameOver();
         }
 
-        /// <summary>Help → Replay Tutorial. A run in progress is saved first rather than thrown away.</summary>
+        /// <summary>Help → Replay Tutorial. A game in progress ends without counting, like Pause → Main Menu.</summary>
         void ReplayTutorialFromHelp()
         {
             if (_playing && !_inTutorial)
             {
                 StopAllCoroutines();
                 _resolvingMatches = false;
-                RecordRun(completed: false);
+                DiscardRun();
             }
             StartTutorial();
         }

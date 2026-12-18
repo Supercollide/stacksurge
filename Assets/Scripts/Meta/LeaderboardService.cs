@@ -31,6 +31,15 @@ namespace StackSurge.Meta
         AllTime
     }
 
+    /// <summary>One player's place on one board, for their profile.</summary>
+    public struct BoardPlace
+    {
+        public bool   Loaded;   // false: the board could not be read
+        public bool   HasScore; // false: no score on this board yet (today, this week, ever)
+        public double Score;
+        public int    Rank;     // 1 = top of the board
+    }
+
     /// <summary>
     /// Thin async wrapper around Unity Gaming Services Leaderboards.
     /// Supports daily, weekly, and all-time leaderboards via separate leaderboard IDs.
@@ -266,6 +275,29 @@ namespace StackSurge.Meta
             };
         }
 
+        // ── Next reset ──────────────────────────────────────────────────────
+        /// <summary>
+        /// When the board next resets, as Unity has it scheduled (UTC). Null for the all-time board, which never
+        /// resets, and when Unity can't be asked.
+        /// </summary>
+        public async Task<DateTime?> GetNextResetUtcAsync(LeaderboardScope scope)
+        {
+            if (scope == LeaderboardScope.AllTime || !_isOnline) return null;
+            try
+            {
+                var versions = await LeaderboardsService.Instance.GetVersionsAsync(GetLeaderboardId(scope), new GetVersionsOptions { Limit = 1 });
+                if (versions == null || versions.NextReset == default) return null;
+                DateTime next = versions.NextReset;
+                next = next.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(next, DateTimeKind.Utc) : next.ToUniversalTime();
+                return next > DateTime.UtcNow ? next : (DateTime?)null;
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[LeaderboardService] Couldn't read when '{GetLeaderboardId(scope)}' next resets: " + e.Message);
+                return null;
+            }
+        }
+
         // ── Fetch top scores ────────────────────────────────────────────────
         /// <summary>
         /// Top scores for the scope. An empty array means the board has no scores yet; null means they could not be
@@ -370,6 +402,66 @@ namespace StackSurge.Meta
                 Debug.LogWarning("[LeaderboardService] GetFriendsScores failed: " + e.Message);
                 return null;
             }
+        }
+
+        // ── Fetch one player's places ───────────────────────────────────────
+        static readonly LeaderboardScope[] ProfileScopes = { LeaderboardScope.Daily, LeaderboardScope.Weekly, LeaderboardScope.AllTime };
+
+#if STACKSURGE_SHOTS
+        static readonly bool SampleDataBuild = true;  // screenshot builds show sample places while offline
+#else
+        static readonly bool SampleDataBuild = false;
+#endif
+
+        /// <summary>
+        /// A player's score and rank on the daily, weekly and all-time boards, in that order, for their profile.
+        /// Each board is read on its own, so one that fails comes back not Loaded and the others still show.
+        /// </summary>
+        public async Task<BoardPlace[]> GetPlayerPlacesAsync(string playerId)
+        {
+            var places = new BoardPlace[ProfileScopes.Length];
+            if (string.IsNullOrEmpty(playerId)) return places;
+            if (!_isOnline && SampleDataBuild) return SamplePlaces(playerId);
+
+            await ReconnectIfOfflineAsync(userAction: true);
+            if (!_isOnline) return places;
+
+            var reads = new Task<BoardPlace>[ProfileScopes.Length];
+            for (int i = 0; i < reads.Length; i++) reads[i] = GetPlaceAsync(GetLeaderboardId(ProfileScopes[i]), playerId);
+            return await Task.WhenAll(reads);
+        }
+
+        static async Task<BoardPlace> GetPlaceAsync(string leaderboardId, string playerId)
+        {
+            try
+            {
+                var page = await LeaderboardsService.Instance.GetScoresByPlayerIdsAsync(leaderboardId, new List<string> { playerId });
+                LeaderboardEntry entry = page?.Results?.FirstOrDefault(r => r.PlayerId == playerId);
+                return entry == null
+                    ? new BoardPlace { Loaded = true }
+                    : new BoardPlace { Loaded = true, HasScore = true, Score = entry.Score, Rank = entry.Rank + 1 }; // SDK ranks are 0-indexed
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[LeaderboardService] Place on '{leaderboardId}' for {playerId} failed: " + e.Message);
+                return new BoardPlace();
+            }
+        }
+
+        /// <summary>Screenshot builds offline: places picked from the player ID, so each sample friend stays the same.</summary>
+        static BoardPlace[] SamplePlaces(string playerId)
+        {
+            int hash = 0;
+            foreach (char c in playerId) hash = unchecked(hash * 31 + c);
+            hash &= 0x7fffffff;
+            int allTime = 40000 + hash % 90000;
+            return new[]
+            {
+                hash % 4 == 0 ? new BoardPlace { Loaded = true } // no game today yet
+                              : new BoardPlace { Loaded = true, HasScore = true, Score = allTime / 3, Rank = 1 + hash % 9 },
+                new BoardPlace { Loaded = true, HasScore = true, Score = allTime / 2, Rank = 2 + hash % 30 },
+                new BoardPlace { Loaded = true, HasScore = true, Score = allTime, Rank = 3 + hash % 400 },
+            };
         }
 
         /// <summary>

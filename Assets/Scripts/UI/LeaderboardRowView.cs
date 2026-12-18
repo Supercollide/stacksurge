@@ -130,12 +130,53 @@ namespace StackSurge.UI
                 button.transition = Selectable.Transition.None;
                 button.onClick.AddListener(() =>
                 {
-                    if (_emblem.HasBadge) _onBadgeTapped?.Invoke(_badgeValue, _playerName);
+                    if (OpensProfile) OpenProfile(); // a friend's badge opens their profile, which names it too
+                    else if (_emblem.HasBadge) _onBadgeTapped?.Invoke(_badgeValue, _playerName);
                 });
             }
 
             _emblem.Set(_badgeValue, _playerId);
             name.offsetMin = new Vector2(_nameLeft + EmblemSize + EmblemGap, name.offsetMin.y);
+        }
+
+        private Action<string, string, string> _onOpenProfile;
+        private Button _rowButton;
+
+        /// <summary>
+        /// Lets a friend's row open their profile (player ID, name, badge): a tap anywhere on the row, the badge included.
+        /// Other rows don't react, and a badge on them still says what it is.
+        /// </summary>
+        public void SetProfileAction(Action<string, string, string> onOpen)
+        {
+            _onOpenProfile = onOpen;
+            if (_rowButton == null && onOpen != null)
+            {
+                _rowButton = gameObject.AddComponent<Button>();
+                _rowButton.targetGraphic = _background;
+                _rowButton.navigation = new Navigation { mode = Navigation.Mode.None };
+                // Darkens only while pressed; rows that can't be tapped look exactly as before.
+                var colors = _rowButton.colors;
+                colors.highlightedColor = colors.selectedColor = colors.disabledColor = colors.normalColor;
+                colors.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+                _rowButton.colors = colors;
+                _rowButton.onClick.AddListener(OpenProfile);
+            }
+            RefreshProfileTap();
+        }
+
+        private bool OpensProfile =>
+            _onOpenProfile != null && _relation == FriendRelationState.Friend && !string.IsNullOrEmpty(_playerId);
+
+        private void RefreshProfileTap()
+        {
+            if (_rowButton != null) _rowButton.interactable = OpensProfile;
+        }
+
+        private void OpenProfile()
+        {
+            if (!OpensProfile) return;
+            SfxPlayer.Play(Sfx.UiTap);
+            _onOpenProfile(_playerId, _playerName, _badgeValue);
         }
 
         /// <summary>Applies a relationship that changed after the row was shown (friend list refreshed late).</summary>
@@ -200,6 +241,7 @@ namespace StackSurge.UI
         public void SetRelationState(FriendRelationState relation)
         {
             _relation = relation;
+            RefreshProfileTap(); // someone who became a friend while the list was open can be tapped from now on
             if (_addFriendButton == null) return;
 
             if (_onAddFriend == null || relation == FriendRelationState.Self || relation == FriendRelationState.Blocked)
