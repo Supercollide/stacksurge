@@ -70,9 +70,6 @@ namespace StackSurge.UI
         static readonly Color RowStroke = new Color32(0x3A, 0x42, 0x58, 0xFF);
         static readonly Color StreakFill = new Color32(0x43, 0x3E, 0x2F, 0xFF);
         static readonly Color StreakStroke = new Color32(0x6E, 0x5B, 0x2E, 0xFF);
-        // The countdown while today's game is still to play: white, chosen by the owner, so it stands apart from the gold
-        // day count above it (10.7:1 on the streak tile).
-        static readonly Color CountdownDue = Color.white;
 
         /// <summary>The badge or block on the tile. There are two, so the old one can sink while the new one drops.</summary>
         class Look
@@ -365,7 +362,7 @@ namespace StackSurge.UI
             TimeSpan left = _streakEndsUtc.HasValue ? _streakEndsUtc.Value - DateTime.UtcNow : TimeSpan.Zero;
             if (left <= TimeSpan.Zero)
             {
-                ShowStreakNote(null, false);
+                ShowStreakNote(null);
                 // Told once per deadline: the handler redraws the card, which sets the deadline again.
                 if (_streakEndsUtc.HasValue && _reportedPassed != _streakEndsUtc)
                 {
@@ -374,17 +371,21 @@ namespace StackSurge.UI
                 }
                 return;
             }
-            // Under a day left means today's game is still to play: the line takes the streak's own colour.
-            ShowStreakNote(ResetsIn(left), left.TotalHours < 24);
+            // A streak lasts to the end of the day after the last finished game, so right after today's game it has
+            // over a day left. A countdown that long reads as wrong, so until midnight the line says today is done.
+            bool playedToday = LocalClock.FromUtc(_streakEndsUtc.Value).Date >= LocalClock.Today.AddDays(2);
+            ShowStreakNote(playedToday ? PlayedTodayText : ResetsIn(left));
         }
 
-        void ShowStreakNote(string text, bool dueToday)
+        const string PlayedTodayText = "Played today";
+
+        void ShowStreakNote(string text)
         {
             bool show = !string.IsNullOrEmpty(text);
             if (show)
             {
                 _streakNote.text = text;
-                _streakNote.color = dueToday ? CountdownDue : LabelColor;
+                _streakNote.color = UiSkin.TextMuted; // the same grey as "Resets in" on the leaderboard (4.8:1 on the tile)
             }
             if (_streakNote.gameObject.activeSelf == show) return;
             _streakNote.gameObject.SetActive(show);
