@@ -11,7 +11,7 @@ namespace StackSurge.UI
 {
     /// <summary>
     /// "Switch to your other player?": shown when the phone's Google Play Games account is already linked to another
-    /// Stack Surge player. Compares that player with this phone's (badge, name, best score) and lets the player switch
+    /// Rowrise player. Compares that player with this phone's (badge, name, best score) and lets the player switch
     /// or keep this phone's player. Built in code, on its own overlay canvas above Settings.
     /// </summary>
     public class SwitchPlayerUI : MonoBehaviour
@@ -98,7 +98,7 @@ namespace StackSurge.UI
 
             AddText(panelObj.transform, "Title", "Switch to your other player?", 42, FontStyles.Bold, Color.white);
             AddText(panelObj.transform, "Body",
-                "This Google account is already linked to a Stack Surge player from another phone or an earlier install.",
+                $"This Google account is already linked to a {GameInfo.Name} player from another phone or an earlier install.",
                 27, FontStyles.Normal, UiSkin.TextMuted);
             _status = AddText(panelObj.transform, "Status", "", 27, FontStyles.Normal, Color.white);
             _otherCard = BuildCard(panelObj.transform, "OtherPlayer", "On your Google account");

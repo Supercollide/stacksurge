@@ -48,7 +48,7 @@ namespace StackSurge.Meta
         public static string Label(string difficulty) => difficulty switch { Easy => "EASY", Hard => "HARD", _ => "MEDIUM" };
     }
 
-    [CreateAssetMenu(fileName = "Challenge", menuName = "Stack Surge/Challenge")]
+    [CreateAssetMenu(fileName = "Challenge", menuName = "Rowrise/Challenge")]
     public class ChallengeDefinition : ScriptableObject
     {
         public string Id;

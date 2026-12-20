@@ -1,4 +1,6 @@
-# Stack Surge (Unity)
+# Rowrise (Unity)
+
+Formerly Stack Surge (renamed 2026-12-20). The package id `com.supercollide.stacksurge` and the code names keep the old name.
 
 Hyper-casual match puzzle: tap a column to drop the current tile on a 7×9 grid (row 0 = bottom). Match 3+ in a row, column, or L-shape; survive rising rows; wild and bomb specials; local scoring and meta (daily best, streak, challenges).
 

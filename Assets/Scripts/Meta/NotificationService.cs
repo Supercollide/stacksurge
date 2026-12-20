@@ -229,7 +229,7 @@ namespace StackSurge.Meta
             {
                 e.PreventDefault();
                 var notif = e.Notification;
-                string title = notif?.Title ?? "StackSurge";
+                string title = notif?.Title ?? GameInfo.Name;
                 string body = notif?.Body ?? "";
                 var data = notif?.AdditionalData;
                 PushKind kind = ParsePushKind(data);
@@ -720,7 +720,7 @@ namespace StackSurge.Meta
             return DispatchIfRecipientAllowsAsync(recipientPlayerId, "NotifyFriendRequest", new Dictionary<string, object>
             {
                 { "recipientPlayerId", recipientPlayerId },
-                { "senderDisplayName", senderName ?? "A StackSurge Player" }
+                { "senderDisplayName", senderName ?? $"A {GameInfo.Name} player" }
             });
         }
 
@@ -748,7 +748,7 @@ namespace StackSurge.Meta
         {
             if (AuthenticationService.Instance != null && AuthenticationService.Instance.IsSignedIn && !string.IsNullOrEmpty(AuthenticationService.Instance.PlayerName))
                 return AuthenticationService.Instance.PlayerName;
-            return !string.IsNullOrEmpty(_save?.PlayerDisplayName) ? _save.PlayerDisplayName : "A StackSurge Player";
+            return !string.IsNullOrEmpty(_save?.PlayerDisplayName) ? _save.PlayerDisplayName : $"A {GameInfo.Name} player";
         }
 
         private async Task DispatchIfRecipientAllowsAsync(string recipientPlayerId, string scriptName, Dictionary<string, object> args)

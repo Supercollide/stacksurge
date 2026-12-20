@@ -25,7 +25,7 @@ const ONESIGNAL_API_KEY = "YOUR_ONESIGNAL_REST_API_KEY";
 
 const ANDROID_CHANNEL_ID = "rivalry";           // must match the channel the client registers
 const ANDROID_GROUP      = "stacksurge_social";
-const TTL_SECONDS        = 21600;               // a 6 h old "you've been passed" is no longer worth showing
+const TTL_SECONDS        = 21600;               // a 6 h old "your position has dropped" is no longer worth showing
 const MAX_NAME_CHARS     = 32;
 const FALLBACK_NAME      = "Your friend";
 const DEFAULT_SCOPE      = "AllTime";
@@ -85,8 +85,8 @@ module.exports = async ({ params, context, logger }) => {
     ttl: TTL_SECONDS,
     // Repeated beats from the same friend replace each other instead of piling up.
     collapse_id: `friend_beat_score_${scorerId}`,
-    headings: { en: "You've been passed!" },
-    contents: { en: `${scorerDisplayName} just beat your ${scopeLabel} best with ${formatThousands(newScore)}. Take it back?` },
+    headings: { en: "Your position on the leaderboard has dropped" },
+    contents: { en: `${scorerDisplayName} scored ${formatThousands(newScore)} on the ${scopeLabel} board. Take it back?` },
     data: {
       type: "friend_beat_score",
       scorerId: scorerId,

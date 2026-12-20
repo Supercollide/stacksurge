@@ -8,7 +8,7 @@ using UnityEngine.UI;
 namespace StackSurge.UI
 {
     /// <summary>
-    /// First-launch prompt asking whether Stack Surge may collect usage data with Unity Analytics.
+    /// First-launch prompt asking whether Rowrise may collect usage data with Unity Analytics.
     /// Built in code, in the same style as NotificationSettingsUI.
     /// </summary>
     public class AnalyticsConsentUI : MonoBehaviour
@@ -83,7 +83,7 @@ namespace StackSurge.UI
             vlayout.childControlHeight = false;
             vlayout.childForceExpandHeight = false;
 
-            AddText(layoutObj.transform, "Title", "Help us improve Stack Surge?", 42, FontStyles.Bold, Color.white, 60);
+            AddText(layoutObj.transform, "Title", $"Help us improve {GameInfo.Name}?", 42, FontStyles.Bold, Color.white, 60);
             AddText(layoutObj.transform, "Body",
                 "We would like to collect usage stats to help us improve this game. " +
                 "We do not collect any activity outside this app and we will never use it to show you ads.\n\n" +

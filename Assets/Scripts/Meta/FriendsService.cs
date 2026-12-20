@@ -443,7 +443,7 @@ namespace StackSurge.Meta
                 string n = AuthenticationService.Instance.PlayerName;
                 if (!string.IsNullOrEmpty(n)) return n;
             }
-            return _save != null && !string.IsNullOrEmpty(_save.PlayerDisplayName) ? _save.PlayerDisplayName : "A StackSurge Player";
+            return _save != null && !string.IsNullOrEmpty(_save.PlayerDisplayName) ? _save.PlayerDisplayName : $"A {GameInfo.Name} player";
         }
 
         // ── Relationship snapshot (sync, from cache) ────────────────────────

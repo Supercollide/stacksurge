@@ -589,10 +589,11 @@ namespace StackSurge.UI
         }
 
         // ── Menu layout ─────────────────────────────────────────────────
-        // The logo is a small mark in the top-left corner, level with SETTINGS; the profile card leads the menu.
-        const float LogoSize = 100f;
+        // The logo is the Rowrise wordmark in the top-left corner, level with SETTINGS; the profile card leads the menu.
+        const float LogoSize = 100f;            // the top bar's height, which the menu below is laid out from
+        const float WordmarkHeight = 50f;       // the wordmark is wide, so it's sized by its height and centred in the bar
         const float LogoInset = 40f;            // from the left edge, like SETTINGS from the right
-        const float LogoTop = 28f;              // centres it on SETTINGS (40 down, 75 tall)
+        const float LogoTop = 28f;              // centres the bar on SETTINGS (40 down, 75 tall)
         const float TopBarBottom = LogoTop + LogoSize;
         const float BadgeGap = 24f;             // between the top bar and the top of the tallest badge
         const float MenuBottomMargin = 40f;     // under the last button, above the safe area's bottom edge
@@ -604,14 +605,16 @@ namespace StackSurge.UI
         float _menuCardY;
         bool _menuMeasured;
 
-        /// <summary>Makes the prefab's big centred logo a small mark in the top-left corner.</summary>
+        /// <summary>Makes the prefab's big centred logo a small wordmark in the top-left corner.</summary>
         void ShrinkLogo()
         {
             if (!(_mainMenuRoot.transform.Find("StackSurgeLogo") is RectTransform logo)) return;
+            var sprite = logo.TryGetComponent(out Image image) ? image.sprite : null;
+            float aspect = sprite != null ? sprite.rect.width / sprite.rect.height : 1f;
             logo.anchorMin = logo.anchorMax = logo.pivot = new Vector2(0f, 1f);
             logo.localScale = Vector3.one;
-            logo.sizeDelta = new Vector2(LogoSize, LogoSize);
-            logo.anchoredPosition = new Vector2(LogoInset, -LogoTop);
+            logo.sizeDelta = new Vector2(WordmarkHeight * aspect, WordmarkHeight);
+            logo.anchoredPosition = new Vector2(LogoInset, -(LogoTop + (LogoSize - WordmarkHeight) / 2f));
         }
 
         /// <summary>
@@ -666,8 +669,10 @@ namespace StackSurge.UI
 
         void BuildUpdateBanner()
         {
-            var logo = _mainMenuRoot.transform.Find("StackSurgeLogo") is Transform t && t.TryGetComponent(out Image image) ? image.sprite : null;
-            _updateBanner = UpdateBannerView.Create((RectTransform)_mainMenuRoot.transform, UiFont, logo,
+            // The menu's logo is the wide wordmark, too small to read in the banner's square spot; the banner shows the
+            // app icon's tiles instead.
+            var mark = Resources.Load<Sprite>("Branding/rowrise_mark");
+            _updateBanner = UpdateBannerView.Create((RectTransform)_mainMenuRoot.transform, UiFont, mark,
                 () => OnUpdateBannerButton?.Invoke(), CloseUpdateBanner);
         }
 
@@ -2782,6 +2787,7 @@ namespace StackSurge.UI
 
             if (_loadingTitleText != null)
             {
+                _loadingTitleText.text = GameInfo.Name.ToUpperInvariant(); // the name lives in one place, GameInfo
                 _loadingTitleText.transform.DOKill();
                 _loadingTitleText.transform.localScale = Vector3.one;
                 _loadingTitleText.transform.DOScale(1.04f, 3f).SetLoops(-1, LoopType.Yoyo).SetEase(Ease.InOutSine).SetUpdate(true);

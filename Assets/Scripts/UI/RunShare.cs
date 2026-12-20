@@ -17,8 +17,8 @@ namespace StackSurge.UI
             string points = score.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             string time = GameOverPanel.FormatTime(secondsSurvived);
             return isNewBest
-                ? $"New best in Stack Surge: {points} points in {time}. Think you can beat it? {StoreLink}"
-                : $"I scored {points} in Stack Surge and lasted {time}. Think you can beat it? {StoreLink}";
+                ? $"New best in {GameInfo.Name}: {points} points in {time}. Think you can beat it? {StoreLink}"
+                : $"I scored {points} in {GameInfo.Name} and lasted {time}. Think you can beat it? {StoreLink}";
         }
 
         /// <summary>Returns true when the share sheet opened, false when the text was copied instead.</summary>

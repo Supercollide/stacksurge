@@ -25,7 +25,7 @@ const ANDROID_CHANNEL_ID = "friends_activity"; // must match the channel the cli
 const ANDROID_GROUP      = "stacksurge_social";
 const TTL_SECONDS        = 86400;              // drop the push if it can't be delivered within 24 h
 const MAX_NAME_CHARS     = 32;
-const FALLBACK_NAME      = "A StackSurge player";
+const FALLBACK_NAME      = "A Rowrise player";
 
 // Trims, flattens whitespace/control chars, strips a trailing "#1234" discriminator
 // and caps the name at MAX_NAME_CHARS. "Alex#4821" -> "Alex".

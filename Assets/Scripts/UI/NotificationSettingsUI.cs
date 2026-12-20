@@ -457,7 +457,7 @@ namespace StackSurge.UI
                     button = "Try again";
                     break;
                 case PlayGamesAccount.LinkState.LinkedElsewhere:
-                    subtitle = "This Google account already has a different Stack Surge player";
+                    subtitle = $"This Google account already has a different {GameInfo.Name} player";
                     button = "Choose"; // opens the switch dialog
                     break;
                 default:

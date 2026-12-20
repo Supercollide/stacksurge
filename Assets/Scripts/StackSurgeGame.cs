@@ -1383,7 +1383,7 @@ namespace StackSurge
 
         public void ShareStub()
         {
-            var msg = $"Stack Surge — {_score.TotalScore} points!";
+            var msg = $"{GameInfo.Name} — {_score.TotalScore} points!";
             GUIUtility.systemCopyBuffer = msg;
             Debug.Log("Share (stub): " + msg);
         }
@@ -1539,7 +1539,7 @@ namespace StackSurge
             {
                 _view.HideMainMenu();
                 _view.ShowTutorialChoiceDialog(
-                    "Welcome to Stack Surge!",
+                    $"Welcome to {GameInfo.Name}!",
                     "Would you like to play the interactive tutorial to learn the basics?",
                     onPlay: () =>
                     {

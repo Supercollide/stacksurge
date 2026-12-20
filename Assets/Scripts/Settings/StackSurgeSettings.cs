@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace StackSurge.Settings
 {
-    [CreateAssetMenu(fileName = "StackSurgeSettings", menuName = "Stack Surge/Settings")]
+    [CreateAssetMenu(fileName = "StackSurgeSettings", menuName = "Rowrise/Settings")]
     public class StackSurgeSettings : ScriptableObject
     {
         [Header("Grid")]

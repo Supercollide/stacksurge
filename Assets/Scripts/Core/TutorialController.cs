@@ -32,8 +32,8 @@ namespace StackSurge
 
             // STEP 1: Welcome Dialog
             yield return _view.ShowTutorialDialogCoroutine(
-                "Welcome to Stack Surge!",
-                "Stack Surge is a fast-paced cascade matching game. The goal is to clear tiles and survive the rising pressure!",
+                $"Welcome to {GameInfo.Name}!",
+                $"{GameInfo.Name} is a fast-paced cascade matching game. The goal is to clear tiles and survive the rising pressure!",
                 showNextButton: true
             );
 
@@ -137,7 +137,7 @@ namespace StackSurge
             // STEP 6: Outro
             yield return _view.ShowTutorialDialogCoroutine(
                 "Tutorial Completed!",
-                "You are now ready to play Stack Surge. Match tiles, score combos, and challenge the daily leaderboard!",
+                $"You are now ready to play {GameInfo.Name}. Match tiles, score combos, and challenge the daily leaderboard!",
                 showNextButton: true
             );
 
